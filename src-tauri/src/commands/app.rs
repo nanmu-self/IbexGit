@@ -172,18 +172,33 @@ fn read_accent_dwm() -> Option<(u8, u8, u8)> {
 }
 
 #[cfg(target_os = "macos")]
+// objc 0.2 的 sel_impl! 内部使用旧式 feature = "cargo-clippy" cfg，展开时会
+// 触发 unexpected_cfgs；该 cfg 在本 crate 无意义，局部放行即可。
+#[allow(unexpected_cfgs)]
 fn read_system_accent() -> Option<(u8, u8, u8)> {
-    use objc::msg_send;
     use objc::runtime::{Class, Object};
-    // + (NSColor *)controlAccentColor — class method.
+    // objc 0.2 的 msg_send! 在展开时以未限定名调用 sel!，而 sel! 又调用
+    // sel_impl!；三者都必须在本作用域可见，否则展开报 "cannot find macro"。
+    use objc::{msg_send, sel, sel_impl};
+    // +[NSColor controlAccentColor] 返回 catalog color（系统色彩空间），
+    // 直接读分量会抛 NSInvalidArgumentException，必须先转到 RGB 色彩空间。
     let color: *mut Object = unsafe { msg_send![Class::get("NSColor")?, controlAccentColor] };
     if color.is_null() {
         return None;
     }
+    let rgb_space: *mut Object =
+        unsafe { msg_send![Class::get("NSColorSpace")?, deviceRGBColorSpace] };
+    if rgb_space.is_null() {
+        return None;
+    }
+    let rgb: *mut Object = unsafe { msg_send![color, colorUsingColorSpace: rgb_space] };
+    if rgb.is_null() {
+        return None;
+    }
     // redComponent / greenComponent / blueComponent — CGFloat (f64), 0..1.
-    let r: f64 = unsafe { msg_send![color, redComponent] };
-    let g: f64 = unsafe { msg_send![color, greenComponent] };
-    let b: f64 = unsafe { msg_send![color, blueComponent] };
+    let r: f64 = unsafe { msg_send![rgb, redComponent] };
+    let g: f64 = unsafe { msg_send![rgb, greenComponent] };
+    let b: f64 = unsafe { msg_send![rgb, blueComponent] };
     let to_byte = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u8;
     Some((to_byte(r), to_byte(g), to_byte(b)))
 }

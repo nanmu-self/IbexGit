@@ -7,15 +7,21 @@
   import { fade } from "svelte/transition";
   import { t } from "$lib/i18n";
   import { repos } from "$lib/stores/repos.svelte";
-  import { refsData, loadRefsData, REFS_RELOG_LIMIT } from "$lib/stores/refsdata.svelte";
+  import { refsData, loadRefsData } from "$lib/stores/refsdata.svelte";
   import { requestRefAction } from "$lib/stores/refbus";
   import { runPull } from "$lib/stores/netops.svelte";
   import { copyText, remoteUrl } from "$lib/clipboard";
   import { git, normalizeError, type BranchInfo, type ReflogEntry, type RemoteInfo, type StashEntry, type TagInfo } from "$lib/git";
   import { showToast } from "$lib/stores/toast";
   import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import GitCommitHorizontal from "@lucide/svelte/icons/git-commit-horizontal";
+  import GitMerge from "@lucide/svelte/icons/git-merge";
   import ListOrdered from "@lucide/svelte/icons/list-ordered";
   import Pencil from "@lucide/svelte/icons/pencil";
+  import Search from "@lucide/svelte/icons/search";
+  import Wrench from "@lucide/svelte/icons/wrench";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import GitBranchPlus from "@lucide/svelte/icons/git-branch-plus";
   import GitCompare from "@lucide/svelte/icons/git-compare";
@@ -37,10 +43,17 @@
 
   const expanded = $derived.by(() => {
     const collapsed = new Set(repos.ui.sidebar_collapsed);
-    return new Set(SECTIONS.filter((id) => !collapsed.has(id)));
+    // Reflog is an operation log, not a ref category. It stays collapsed by
+    // default and its state is session-local so it cannot bury the real refs.
+    return new Set(SECTIONS.filter((id) => id !== "reflog" && !collapsed.has(id)));
   });
+  let reflogExpanded = $state(false);
 
   function toggleSection(id: SectionId): void {
+    if (id === "reflog") {
+      reflogExpanded = !reflogExpanded;
+      return;
+    }
     const collapsed = new Set(repos.ui.sidebar_collapsed);
     if (expanded.has(id)) collapsed.add(id);
     else collapsed.delete(id);
@@ -72,6 +85,101 @@
   const stashes = $derived(refsData.stashes);
   const reflog = $derived(refsData.reflog);
 
+  // ---- reflog: a recovery log, not a ref list -------------------------
+  // Show a short, classified view by default. Consecutive checkout/reset
+  // moves are collapsed into one row: they are usually navigation noise,
+  // while commits / rebases / merges are the entries worth scanning.
+  type ReflogKind = "commit" | "checkout" | "reset" | "rebase" | "merge" | "edit" | "branch" | "other";
+  type ReflogRow = { entry: ReflogEntry; kind: ReflogKind; count: number };
+  const RELOG_PREVIEW = 20;
+  const NOISY_KINDS = new Set<ReflogKind>(["checkout", "reset"]);
+
+  let reflogQuery = $state("");
+  let reflogShowAll = $state(false);
+
+  function reflogKind(message: string): ReflogKind {
+    const m = message.toLowerCase();
+    if (m.startsWith("checkout")) return "checkout";
+    if (m.startsWith("reset")) return "reset";
+    if (m.includes("rebase")) return "rebase";
+    if (m.startsWith("merge")) return "merge";
+    if (m.includes("amend") || m.includes("cherry-pick") || m.includes("revert")) return "edit";
+    if (m.startsWith("commit")) return "commit";
+    if (m.startsWith("branch")) return "branch";
+    return "other";
+  }
+
+  function kindIcon(kind: ReflogKind) {
+    switch (kind) {
+      case "commit": return GitCommitHorizontal;
+      case "merge": return GitMerge;
+      case "reset": return RotateCcw;
+      case "checkout": return GitBranchPlus;
+      case "rebase":
+      case "edit": return Wrench;
+      case "branch": return GitBranch;
+      default: return CircleDot;
+    }
+  }
+
+  function kindColor(kind: ReflogKind): string {
+    switch (kind) {
+      case "commit": return "text-emerald-500";
+      case "merge": return "text-blue-500";
+      case "reset": return "text-amber-500";
+      case "checkout": return "text-sky-500";
+      case "rebase":
+      case "edit": return "text-violet-500";
+      case "branch": return "text-teal-500";
+      default: return "text-muted-foreground";
+    }
+  }
+
+  function shortDate(date: string): string {
+    // Git log dates are ISO (`2026-12-04T…`); reflog may already give a
+    // relative string (`4 weeks ago`) — never chop that into "4 weeks ag".
+    return /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : date;
+  }
+
+  const filteredReflog = $derived.by(() => {
+    const q = reflogQuery.trim().toLowerCase();
+    if (!q) return reflog;
+    return reflog.filter((e) =>
+      `${e.short_hash} ${e.hash} ${e.message} ${e.date} ${e.author}`.toLowerCase().includes(q)
+    );
+  });
+
+  const reflogRows = $derived.by<ReflogRow[]>(() => {
+    const source = reflogQuery.trim() || reflogShowAll ? filteredReflog : filteredReflog.slice(0, RELOG_PREVIEW);
+    const rows: ReflogRow[] = [];
+    for (const entry of source) {
+      const kind = reflogKind(entry.message);
+      const prev = rows.at(-1);
+      if (prev && NOISY_KINDS.has(kind) && prev.kind === kind) {
+        prev.count += 1;
+        continue;
+      }
+      rows.push({ entry, kind, count: 1 });
+    }
+    return rows;
+  });
+
+  const reflogHidden = $derived(
+    reflogQuery.trim() || reflogShowAll ? 0 : Math.max(0, filteredReflog.length - RELOG_PREVIEW)
+  );
+
+  // A repo switch starts a fresh browse session.
+  let lastReflogRepo: string | null = null;
+  $effect(() => {
+    const id = repos.activeId;
+    if (id !== lastReflogRepo) {
+      lastReflogRepo = id;
+      reflogQuery = "";
+      reflogShowAll = false;
+      reflogExpanded = false;
+    }
+  });
+
   /** Remote-tracking branches of one remote, display name without the `remote/` prefix. */
   function branchesOf(remoteName: string): { name: string; info: BranchInfo }[] {
     const prefix = `refs/remotes/${remoteName}/`;
@@ -79,6 +187,35 @@
       .filter((b) => b.full_name.startsWith(prefix))
       .map((b) => ({ name: b.name.slice(remoteName.length + 1), info: b }))
       .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // ---- per-remote collapse ------------------------------------------
+  // A repo may have several remotes. Keep the first one open and fold the
+  // rest; state is session-local and keyed by repo so switching tabs is safe.
+  let remoteCollapsed = $state<Record<string, boolean>>({});
+  let remoteStateMark = "";
+
+  $effect(() => {
+    const id = repos.activeId ?? "";
+    const names = remotes.map((r) => r.name);
+    const mark = `${id}|${names.join("\u0000")}`;
+    if (mark === remoteStateMark) return;
+    remoteStateMark = mark;
+    const next = { ...remoteCollapsed };
+    names.forEach((name, i) => {
+      const key = `${id}:${name}`;
+      if (!(key in next)) next[key] = names.length > 1 && i > 0;
+    });
+    remoteCollapsed = next;
+  });
+
+  function isRemoteCollapsed(name: string): boolean {
+    return remoteCollapsed[`${repos.activeId ?? ""}:${name}`] ?? false;
+  }
+
+  function toggleRemote(name: string): void {
+    const key = `${repos.activeId ?? ""}:${name}`;
+    remoteCollapsed = { ...remoteCollapsed, [key]: !isRemoteCollapsed(name) };
   }
 
   // Reload refs data on repo switch or when an event could have moved a ref.
@@ -348,35 +485,46 @@
     {#if expanded.has("remote")}
       <ul class="pb-1">
         {#each remotes as r (r.name)}
+          {@const remoteBranchesList = branchesOf(r.name)}
           <li class="min-w-0"><div
             class="flex cursor-default items-center gap-1.5 rounded px-2 py-[3px] text-[13px] hover:bg-accent/70"
             role="button"
             tabindex="0"
+            title={isRemoteCollapsed(r.name) ? t("refs.remote.expand") : t("refs.remote.collapse")}
+            onclick={() => toggleRemote(r.name)}
             oncontextmenu={(e) => openMenu(e, (x, y) => ({ kind: "remote", remote: r, x, y }))}
             onkeydown={(e) => e.key === "Enter" && fetchRemote(r.name)}
           >
+            {#if isRemoteCollapsed(r.name)}
+              <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
+            {:else}
+              <ChevronDown class="size-3 shrink-0 text-muted-foreground" />
+            {/if}
             <GitFork class="size-3 shrink-0 text-muted-foreground/50" />
             <span class="min-w-0 flex-1 truncate" title={r.fetch_url}>{r.name}</span>
+            <span class="shrink-0 text-[10px] text-muted-foreground">{remoteBranchesList.length}</span>
           </div>
-          {#each branchesOf(r.name) as rb (rb.info.full_name)}
-            <div
-              class="group ml-3 flex cursor-default items-center gap-1.5 rounded px-2 py-[3px] text-[13px] hover:bg-accent/70"
-              role="button"
-              tabindex="0"
-              title={rb.info.name}
-              ondblclick={() => checkoutRemote(r.name, rb.name)}
-              oncontextmenu={(e) =>
-                openMenu(e, (x, y) => ({ kind: "remoteBranch", remote: r.name, branch: rb.info, localName: rb.name, x, y }))}
-              onkeydown={(e) => e.key === "Enter" && checkoutRemote(r.name, rb.name)}
-            >
-              <GitBranch class="size-3 shrink-0 text-muted-foreground/50" />
-              <span class="min-w-0 flex-1 truncate">{rb.name}</span>
-            </div>
-          {:else}
-            <p class="ml-3 px-2 py-[3px] text-[11px] text-muted-foreground">
-              {t("refs.remote.noBranches")}
-            </p>
-          {/each}
+          {#if !isRemoteCollapsed(r.name)}
+            {#each remoteBranchesList as rb (rb.info.full_name)}
+              <div
+                class="group ml-3 flex cursor-default items-center gap-1.5 rounded px-2 py-[3px] text-[13px] hover:bg-accent/70"
+                role="button"
+                tabindex="0"
+                title={rb.info.name}
+                ondblclick={() => checkoutRemote(r.name, rb.name)}
+                oncontextmenu={(e) =>
+                  openMenu(e, (x, y) => ({ kind: "remoteBranch", remote: r.name, branch: rb.info, localName: rb.name, x, y }))}
+                onkeydown={(e) => e.key === "Enter" && checkoutRemote(r.name, rb.name)}
+              >
+                <GitBranch class="size-3 shrink-0 text-muted-foreground/50" />
+                <span class="min-w-0 flex-1 truncate">{rb.name}</span>
+              </div>
+            {:else}
+              <p class="ml-3 px-2 py-[3px] text-[11px] text-muted-foreground">
+                {t("refs.remote.noBranches")}
+              </p>
+            {/each}
+          {/if}
           </li>
         {:else}
           <li class="px-2 py-1 text-xs text-muted-foreground">{t("refs.remote.none")}</li>
@@ -489,7 +637,7 @@
     {/if}
   </div>
 
-  <!-- ============ reflog ============ -->
+  <!-- ============ reflog (recovery history) ============ -->
   <div>
     <div
       role="button"
@@ -498,28 +646,66 @@
       onclick={() => toggleSection("reflog")}
       onkeydown={(e) => e.key === "Enter" && toggleSection("reflog")}
     >
+      {#if reflogExpanded}
+        <ChevronDown class="size-3 shrink-0 text-muted-foreground" />
+      {:else}
+        <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
+      {/if}
       <RotateCcw class="size-3.5" />
       <span>{t("refs.reflog.title")}</span>
+      <span class="ml-auto text-[10px] font-normal text-muted-foreground">{reflog.length}</span>
     </div>
-    {#if expanded.has("reflog")}
+    {#if reflogExpanded}
+      <div class="px-2 pb-1">
+        <div class="relative">
+          <Search class="absolute left-2 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
+          <input
+            bind:value={reflogQuery}
+            placeholder={t("refs.reflog.search")}
+            aria-label={t("refs.reflog.search")}
+            class="h-7 w-full rounded-md border bg-background pl-7 pr-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+          />
+        </div>
+      </div>
       <ul class="pb-1">
-        {#each reflog.slice(0, REFS_RELOG_LIMIT) as entry, i (i)}
-          <li class="min-w-0"><div
-            class="flex cursor-default items-baseline gap-1.5 rounded px-2 py-[3px] text-[13px] hover:bg-accent/70"
-            role="button"
-            tabindex="0"
-            title="{entry.short_hash} {entry.message} · {entry.date}"
-            oncontextmenu={(e) => openMenu(e, (x, y) => ({ kind: "reflog", entry, x, y }))}
-            onkeydown={(e) => e.key === "Enter" && checkout(entry.short_hash)}
-          >
-            <span class="w-9 shrink-0 font-mono text-[10px] leading-4 text-muted-foreground">
-              {entry.short_hash}
-            </span>
-            <span class="ml-1 flex-1 truncate text-xs">{entry.message}</span>
-          </div></li>
+        {#each reflogRows as row, i (i)}
+          {@const Icon = kindIcon(row.kind)}
+          <li class="min-w-0">
+            <div
+              class="flex cursor-default items-center gap-1.5 rounded px-2 py-[3px] text-[13px] hover:bg-accent/70"
+              role="button"
+              tabindex="0"
+              title="{row.entry.short_hash} {row.entry.message} · {row.entry.date} · {row.entry.author}"
+              oncontextmenu={(e) => openMenu(e, (x, y) => ({ kind: "reflog", entry: row.entry, x, y }))}
+              onkeydown={(e) => e.key === "Enter" && checkout(row.entry.short_hash)}
+            >
+              <Icon class="size-3 shrink-0 {kindColor(row.kind)}" />
+              <span class="w-12 shrink-0 font-mono text-[10px] leading-4 text-muted-foreground">
+                {row.entry.short_hash}
+              </span>
+              <span class="min-w-0 flex-1 truncate text-xs">{row.entry.message}</span>
+              {#if row.count > 1}
+                <span class="shrink-0 rounded bg-accent px-1 text-[10px] text-muted-foreground">
+                  ×{row.count}
+                </span>
+              {/if}
+              <span class="shrink-0 text-[10px] text-muted-foreground">{shortDate(row.entry.date)}</span>
+            </div>
+          </li>
         {:else}
           <li class="px-2 py-1 text-xs text-muted-foreground">{t("refs.reflog.none")}</li>
         {/each}
+        {#if reflogHidden > 0}
+          <li>
+            <button
+              type="button"
+              class="w-full rounded px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-accent/60"
+              onclick={() => (reflogShowAll = true)}
+            >
+              {t("refs.reflog.showAll", { n: reflogHidden })}
+            </button>
+          </li>
+        {/if}
       </ul>
     {/if}
   </div>
@@ -741,8 +927,12 @@
       </button>
     {:else if menu.kind === "reflog"}
       {@const entry = menu.entry}
-      <button type="button" class="menu-item" onclick={menuRun(() => checkout(entry.short_hash))}>
-        <CircleDot class="size-3.5" /> {t("refs.menu.checkoutDetached")}
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => requestRefAction({ kind: "newBranch", start: entry.hash }))}
+      >
+        <GitBranchPlus class="size-3.5" /> {t("refs.reflog.branchFrom")}
       </button>
       <button
         type="button"
@@ -750,6 +940,10 @@
         onclick={menuRun(() => requestRefAction({ kind: "reflogRestore", hash: entry.hash, subject: entry.message }))}
       >
         <RotateCcw class="size-3.5" /> {t("refs.reflog.restoreHere")}
+      </button>
+      <div class="my-1 h-px bg-border"></div>
+      <button type="button" class="menu-item" onclick={menuRun(() => checkout(entry.short_hash))}>
+        <CircleDot class="size-3.5" /> {t("refs.menu.checkoutDetached")}
       </button>
     {:else if menu.kind === "panel"}
       <button type="button" class="menu-item" onclick={menuRun(() => requestRefAction({ kind: "reset" }))}>
