@@ -962,6 +962,7 @@
   bind:open={reflogRestoreOpen}
   title={t("refs.reflog.restoreTitle")}
   description={t("refs.reflog.restoreDesc", {
+    branch: repos.active?.branch || t("common.unknown"),
     hash: reflogRestoreTarget?.hash.slice(0, 7) ?? "",
   })}
   confirmLabel={t("refs.reflog.restoreConfirm")}
