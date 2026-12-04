@@ -957,6 +957,114 @@ pub async fn git_set_upstream(
         .await
 }
 
+/// Delete a branch **on the remote** (`git push <remote> --delete <branch>`).
+/// The local `refs/remotes/<remote>/<branch>` goes away with it.
+#[tauri::command]
+#[specta::specta]
+pub async fn git_delete_remote_branch(
+    id: RepoId,
+    remote: String,
+    branch: String,
+    repos: State<'_, RepoManager>,
+    tasks: State<'_, TaskManager>,
+) -> Result<(), AppError> {
+    let gate = repos.write_gate(id).await?;
+    let _guard = gate.lock().await;
+    let path = resolve(&repos, id).await?;
+    let task = begin_task(
+        &tasks,
+        "push",
+        Some(id.0.to_string()),
+        format!("delete {remote}/{branch}"),
+    )
+    .await;
+    let result = repos
+        .engine()
+        .delete_remote_branch(&path, &remote, &branch)
+        .await;
+    tasks.complete(task, result.as_ref().err().cloned()).await;
+    result
+}
+
+/// Read a branch description (`branch.<name>.description`); `None` = unset.
+#[tauri::command]
+#[specta::specta]
+pub async fn git_branch_description(
+    id: RepoId,
+    name: String,
+    repos: State<'_, RepoManager>,
+) -> Result<Option<String>, AppError> {
+    let _permit = repos.read_permit().await?;
+    let path = resolve(&repos, id).await?;
+    repos.engine().branch_description(&path, &name).await
+}
+
+/// Write (or clear with `None`) a branch description.
+#[tauri::command]
+#[specta::specta]
+pub async fn git_set_branch_description(
+    id: RepoId,
+    name: String,
+    description: Option<String>,
+    repos: State<'_, RepoManager>,
+) -> Result<(), AppError> {
+    let gate = repos.write_gate(id).await?;
+    let _guard = gate.lock().await;
+    let path = resolve(&repos, id).await?;
+    repos
+        .engine()
+        .set_branch_description(&path, &name, description.as_deref())
+        .await
+}
+
+/// Create a linked worktree at `path` for `rev` (`git worktree add`).
+#[tauri::command]
+#[specta::specta]
+pub async fn git_worktree_add(
+    id: RepoId,
+    path: String,
+    rev: String,
+    repos: State<'_, RepoManager>,
+) -> Result<(), AppError> {
+    let gate = repos.write_gate(id).await?;
+    let _guard = gate.lock().await;
+    let root = resolve(&repos, id).await?;
+    repos.engine().add_worktree(&root, &path, &rev).await
+}
+
+/// Write a zip archive of `rev` to `out` (`git archive --format=zip`).
+#[tauri::command]
+#[specta::specta]
+pub async fn git_archive(
+    id: RepoId,
+    rev: String,
+    out: String,
+    repos: State<'_, RepoManager>,
+) -> Result<(), AppError> {
+    let _permit = repos.read_permit().await?;
+    let path = resolve(&repos, id).await?;
+    repos.engine().archive(&path, &rev, &out).await
+}
+
+/// Interactive rebase over `<upstream>..HEAD` with per-commit actions.
+/// Conflicts surface as errors — the P8 banner takes over, same as `git_rebase`.
+#[tauri::command]
+#[specta::specta]
+pub async fn git_interactive_rebase(
+    id: RepoId,
+    upstream: String,
+    todo: Vec<crate::core::engine::RebaseTodoItem>,
+    repos: State<'_, RepoManager>,
+) -> Result<crate::core::engine::RebaseState, AppError> {
+    let gate = repos.write_gate(id).await?;
+    let _guard = gate.lock().await;
+    let path = resolve(&repos, id).await?;
+    repos
+        .engine()
+        .interactive_rebase(&path, &upstream, &todo)
+        .await
+}
+
 // =====================
 // P6: tags
 // =====================

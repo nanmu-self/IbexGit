@@ -1123,6 +1123,14 @@ pub fn config_key_valid(key: &str) -> bool {
         && key.contains('.')
 }
 
+/// An interactive-rebase todo line is built by concatenating the action and
+/// the hash, so the hash must be a bare commit id: no options, no whitespace
+/// and, critically, no newline that could inject another todo line
+/// (`exec …`). Git emits 40-char SHA-1 or 64-char SHA-256 ids.
+pub fn rebase_hash_valid(hash: &str) -> bool {
+    (hash.len() == 40 || hash.len() == 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Collapse a parsed config list into a `key → value` map with git's
 /// "last occurrence wins" semantics (P10 仓库设置): `git config --get`
 /// returns the last value of a multi-valued key, so the effective view of
@@ -2755,5 +2763,28 @@ mod dirty_worktree_tests {
             parse_dirty_worktree("error: pathspec 'x' did not match any file(s) known to git")
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod rebase_hash_tests {
+    use super::rebase_hash_valid;
+
+    #[test]
+    fn accepts_sha1_and_sha256() {
+        assert!(rebase_hash_valid(&"a".repeat(40)));
+        assert!(rebase_hash_valid(&"0123456789ABCDEF".repeat(4)));
+        assert!(!rebase_hash_valid(&"a".repeat(39)));
+        assert!(!rebase_hash_valid(&"g".repeat(40)));
+    }
+
+    #[test]
+    fn rejects_todo_injection() {
+        let mut injected = "a".repeat(40);
+        injected.push_str("\nexec rm -rf /");
+        assert!(!rebase_hash_valid(&injected));
+        assert!(!rebase_hash_valid("--exec=rm"));
+        assert!(!rebase_hash_valid("HEAD"));
+        assert!(!rebase_hash_valid(""));
     }
 }

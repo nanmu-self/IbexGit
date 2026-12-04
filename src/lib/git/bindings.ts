@@ -131,6 +131,24 @@ export const commands = {
 	gitRenameBranch: (id: RepoId_Deserialize, oldName: string, newName: string) => __TAURI_INVOKE<null>("git_rename_branch", { id, oldName, newName }),
 	/**  Set (or clear with `None`) the upstream tracking of a branch. */
 	gitSetUpstream: (id: RepoId_Deserialize, branch: string, upstream: string | null) => __TAURI_INVOKE<null>("git_set_upstream", { id, branch, upstream }),
+	/**
+	 *  Delete a branch **on the remote** (`git push <remote> --delete <branch>`).
+	 *  The local `refs/remotes/<remote>/<branch>` goes away with it.
+	 */
+	gitDeleteRemoteBranch: (id: RepoId_Deserialize, remote: string, branch: string) => __TAURI_INVOKE<null>("git_delete_remote_branch", { id, remote, branch }),
+	/**  Read a branch description (`branch.<name>.description`); `None` = unset. */
+	gitBranchDescription: (id: RepoId_Deserialize, name: string) => __TAURI_INVOKE<string | null>("git_branch_description", { id, name }),
+	/**  Write (or clear with `None`) a branch description. */
+	gitSetBranchDescription: (id: RepoId_Deserialize, name: string, description: string | null) => __TAURI_INVOKE<null>("git_set_branch_description", { id, name, description }),
+	/**  Create a linked worktree at `path` for `rev` (`git worktree add`). */
+	gitWorktreeAdd: (id: RepoId_Deserialize, path: string, rev: string) => __TAURI_INVOKE<null>("git_worktree_add", { id, path, rev }),
+	/**  Write a zip archive of `rev` to `out` (`git archive --format=zip`). */
+	gitArchive: (id: RepoId_Deserialize, rev: string, out: string) => __TAURI_INVOKE<null>("git_archive", { id, rev, out }),
+	/**
+	 *  Interactive rebase over `<upstream>..HEAD` with per-commit actions.
+	 *  Conflicts surface as errors — the P8 banner takes over, same as `git_rebase`.
+	 */
+	gitInteractiveRebase: (id: RepoId_Deserialize, upstream: string, todo: RebaseTodoItem[]) => __TAURI_INVOKE<RebaseState>("git_interactive_rebase", { id, upstream, todo }),
 	gitTags: (id: RepoId_Deserialize) => __TAURI_INVOKE<TagInfo[]>("git_tags", { id }),
 	gitCreateTag: (id: RepoId_Deserialize, name: string, message: string | null, target: string) => __TAURI_INVOKE<null>("git_create_tag", { id, name, message, target }),
 	gitDeleteTag: (id: RepoId_Deserialize, name: string) => __TAURI_INVOKE<null>("git_delete_tag", { id, name }),
@@ -1242,6 +1260,17 @@ export type RebaseState = {
 	current_step: number,
 	total_steps: number,
 	current_commit: string | null,
+};
+
+/**
+ *  One line of an interactive-rebase todo list. `hash` must be a commit in
+ *  `<upstream>..HEAD`; `action` is one of `pick` / `squash` / `fixup` / `drop`
+ *  (`reword` is deliberately absent: the app runs git with `GIT_EDITOR=true`,
+ *  so a reword would silently keep the old message).
+ */
+export type RebaseTodoItem = {
+	action: string,
+	hash: string,
 };
 
 export type RecentRepo = {

@@ -9,10 +9,13 @@
   import { repos } from "$lib/stores/repos.svelte";
   import { refsData, loadRefsData, REFS_RELOG_LIMIT } from "$lib/stores/refsdata.svelte";
   import { requestRefAction } from "$lib/stores/refbus";
+  import { runPull } from "$lib/stores/netops.svelte";
   import { copyText, remoteUrl } from "$lib/clipboard";
   import { git, normalizeError, type BranchInfo, type ReflogEntry, type RemoteInfo, type StashEntry, type TagInfo } from "$lib/git";
   import { showToast } from "$lib/stores/toast";
   import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
+  import ListOrdered from "@lucide/svelte/icons/list-ordered";
+  import Pencil from "@lucide/svelte/icons/pencil";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import GitBranchPlus from "@lucide/svelte/icons/git-branch-plus";
   import GitCompare from "@lucide/svelte/icons/git-compare";
@@ -176,6 +179,14 @@
     } catch (e) {
       normalizeError(e);
     }
+  }
+
+  /** Pull one remote branch into the current branch (`git pull <remote> <branch>`). */
+  async function pullIntoCurrent(remote: string, branch: string): Promise<void> {
+    const id = repos.activeId;
+    if (id === null) return;
+    await runPull(id, remote, branch, "merge");
+    await loadRefsData(id);
   }
 
   async function fetchRemote(name: string): Promise<void> {
@@ -518,11 +529,11 @@
 {#if menu}
   <div
     id="ref-context-menu"
-    class="fixed z-50 min-w-48 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+    class="fixed z-50 min-w-48 max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
     transition:fade={{ duration: 100 }}
     style="left:{Math.min(menu.x, window.innerWidth - 230)}px;top:{Math.min(
       menu.y,
-      window.innerHeight - 320
+      Math.max(8, window.innerHeight - 470)
     )}px"
   >
     {#if menu.kind === "branch"}
@@ -566,8 +577,93 @@
         class="menu-item"
         onclick={menuRun(() => checkoutRemote(rb.remote, rb.localName))}
       >
-        <CircleDot class="size-3.5" /> {t("refs.menu.checkoutRemote")}
+        <CircleDot class="size-3.5" /> {t("refs.menu.checkoutRemoteName", { name: rb.branch.name })}
       </button>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => requestRefAction({ kind: "worktree", rev: rb.branch.name }))}
+      >
+        <GitFork class="size-3.5" /> {t("refs.menu.checkoutWorktree", { name: rb.branch.name })}
+      </button>
+      <div class="my-1 h-px bg-border"></div>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => pullIntoCurrent(rb.remote, rb.localName))}
+      >
+        <ArrowDown class="size-3.5" /> {t("refs.menu.pullInto", {
+          name: rb.branch.name,
+          branch: current?.name ?? "HEAD",
+        })}
+      </button>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => requestRefAction({ kind: "merge", target: rb.branch.name }))}
+      >
+        <ArrowDown class="size-3.5" /> {t("refs.menu.mergeIntoNamed", {
+          name: rb.branch.name,
+          branch: current?.name ?? "HEAD",
+        })}
+      </button>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => requestRefAction({ kind: "rebase", target: rb.branch.name }))}
+      >
+        <ArrowUp class="size-3.5" /> {t("refs.menu.rebaseOntoNamed", {
+          name: rb.branch.name,
+          branch: current?.name ?? "HEAD",
+        })}
+      </button>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => requestRefAction({ kind: "interactiveRebase", upstream: rb.branch.name }))}
+      >
+        <ListOrdered class="size-3.5" /> {t("refs.menu.interactiveRebase", {
+          name: rb.branch.name,
+          branch: current?.name ?? "HEAD",
+        })}
+      </button>
+      <div class="my-1 h-px bg-border"></div>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => requestRefAction({ kind: "compare", left: "HEAD", right: rb.branch.name }))}
+      >
+        <GitCompare class="size-3.5" /> {t("refs.menu.compareHead")}
+      </button>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => requestRefAction({ kind: "compare", left: rb.branch.name, right: "" }))}
+      >
+        <GitCompare class="size-3.5" /> {t("refs.menu.compareOther")}
+      </button>
+      <div class="my-1 h-px bg-border"></div>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => requestRefAction({ kind: "editDescription", name: rb.branch.name }))}
+      >
+        <Pencil class="size-3.5" /> {t("refs.menu.editDescription", { name: rb.branch.name })}
+      </button>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() =>
+          requestRefAction({
+            kind: "deleteRemoteBranch",
+            remote: rb.remote,
+            branch: rb.localName,
+          })
+        )}
+      >
+        <Scissors class="size-3.5" /> {t("refs.menu.deleteRemoteBranch", { name: rb.branch.name })}
+      </button>
+      <div class="my-1 h-px bg-border"></div>
       <button
         type="button"
         class="menu-item"
@@ -581,6 +677,21 @@
         onclick={menuRun(() => requestRefAction({ kind: "newTag", target: rb.branch.name }))}
       >
         <Tag class="size-3.5" /> {t("refs.menu.tagHere")}
+      </button>
+      <div class="my-1 h-px bg-border"></div>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => requestRefAction({ kind: "archive", rev: rb.branch.name }))}
+      >
+        <Archive class="size-3.5" /> {t("refs.menu.archive")}
+      </button>
+      <button
+        type="button"
+        class="menu-item"
+        onclick={menuRun(() => void copyText(rb.branch.name, "refs.branchNameCopied"))}
+      >
+        <Copy class="size-3.5" /> {t("refs.menu.copyName")}
       </button>
     {:else if menu.kind === "remote"}
       {@const r = menu.remote}

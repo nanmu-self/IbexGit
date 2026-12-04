@@ -15,6 +15,7 @@
     placeholder = "",
     confirmLabel = "",
     busy = false,
+    allowEmpty = false,
     validate,
     onsubmit,
   }: {
@@ -26,6 +27,8 @@
     placeholder?: string;
     confirmLabel?: string;
     busy?: boolean;
+    /** Let an empty value through (e.g. clearing a branch description). */
+    allowEmpty?: boolean;
     validate?: (v: string) => string | null;
     onsubmit: (v: string) => void;
   } = $props();
@@ -40,7 +43,7 @@
   function submit(e: SubmitEvent): void {
     e.preventDefault();
     const v = value.trim();
-    if (!v) {
+    if (!v && !allowEmpty) {
       error = t("refs.errors.required");
       return;
     }

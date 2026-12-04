@@ -42,6 +42,20 @@ fn expand_home(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Unique todo path for one interactive rebase. pid + nanos keep parallel
+/// tests (and two windows) from colliding; the file lives in the OS temp dir
+/// and is removed right after the child exits.
+fn temp_todo_path() -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "ibexgit-rebase-{}-{nanos}.todo",
+        std::process::id()
+    ))
+}
+
 /// 友好错误分类：把已知的高频 stderr 形态映射为结构化 AppError
 /// （当前：脏工作区拒绝，merge/checkout/pull/rebase 均会命中）。
 /// 未识别的形态返回 None，调用方维持原有 git_command 错误。
@@ -1323,6 +1337,162 @@ impl engine::GitEngine for CliEngine {
         };
         let res = self.run(args, StdinMode::Null, None, None).await?;
         self.ensure_success(&res)
+    }
+
+    async fn delete_remote_branch(
+        &self,
+        repo: &str,
+        remote: &str,
+        branch: &str,
+    ) -> Result<(), AppError> {
+        let args = ["-C", repo, "push", remote, "--delete", branch];
+        let res = self
+            .run_ssh(repo, args, StdinMode::Null, None, None)
+            .await?;
+        // 远端回复（`- [deleted]` / `remote ref does not exist`）是唯一证据。
+        log_net("push-delete", &format!("{remote} {branch}"), &res);
+        ensure_success_net(&res)
+    }
+
+    async fn branch_description(&self, repo: &str, name: &str) -> Result<Option<String>, AppError> {
+        let key = format!("branch.{name}.description");
+        let args = ["-C", repo, "config", "--get", &key];
+        let res = self.run(args, StdinMode::Null, None, None).await?;
+        match res.exit_code {
+            Some(0) => {
+                // `--get` prints the raw value; only the trailing newline is
+                // ours to strip (descriptions may legitimately be multiline).
+                let v = res.stdout.trim_end_matches(['\r', '\n']).to_string();
+                Ok(if v.is_empty() { None } else { Some(v) })
+            }
+            // Exit 1 = key unset — a normal empty description, not an error.
+            Some(1) => Ok(None),
+            _ => Err(AppError::git_command(
+                "git config --get failed".to_string(),
+                res.stderr,
+                res.stdout,
+            )),
+        }
+    }
+
+    async fn set_branch_description(
+        &self,
+        repo: &str,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<(), AppError> {
+        // `branch.<name>.description`: the key is built here, never accepted
+        // from the wire, so branch names with `/` or non-ASCII are fine. `--`
+        // keeps the key/value out of option parsing either way.
+        let key = format!("branch.{name}.description");
+        let args: Vec<&str> = match description {
+            Some(v) => vec![
+                "-C",
+                repo,
+                "config",
+                "--local",
+                "--replace-all",
+                "--",
+                &key,
+                v,
+            ],
+            None => vec!["-C", repo, "config", "--local", "--unset-all", "--", &key],
+        };
+        let res = self.run(args, StdinMode::Null, None, None).await?;
+        // `--unset-all` exits 5 when the key was never set — clearing an
+        // already-empty description is a no-op, not a failure.
+        if res.exit_code == Some(5) && description.is_none() {
+            return Ok(());
+        }
+        self.ensure_success(&res)
+    }
+
+    async fn add_worktree(&self, repo: &str, path: &str, rev: &str) -> Result<(), AppError> {
+        // `git worktree add <path> <remote-tracking ref>` detaches HEAD unless
+        // told otherwise; a worktree the user asked to "check out" should get
+        // a real branch that tracks the remote. `-b <short>` does that, and
+        // only fails when the local branch already exists — then the existing
+        // branch is what the user means, so check it out instead.
+        let short = rev
+            .split('/')
+            .next_back()
+            .filter(|s| !s.is_empty() && *s != rev);
+        if let Some(short) = short {
+            let tracked = [
+                "-C", repo, "worktree", "add", "--track", "-b", short, path, rev,
+            ];
+            let res = self.run(tracked, StdinMode::Null, None, None).await?;
+            if res.exit_code == Some(0) {
+                return Ok(());
+            }
+            if !res.stderr.contains("already exists") {
+                return self.ensure_success(&res);
+            }
+            let reuse = ["-C", repo, "worktree", "add", path, short];
+            let res = self.run(reuse, StdinMode::Null, None, None).await?;
+            return self.ensure_success(&res);
+        }
+        let args = ["-C", repo, "worktree", "add", path, rev];
+        let res = self.run(args, StdinMode::Null, None, None).await?;
+        self.ensure_success(&res)
+    }
+
+    async fn archive(&self, repo: &str, rev: &str, out: &str) -> Result<(), AppError> {
+        let args = ["-C", repo, "archive", "--format=zip", "-o", out, rev];
+        let res = self.run(args, StdinMode::Null, None, None).await?;
+        self.ensure_success(&res)
+    }
+
+    async fn interactive_rebase(
+        &self,
+        repo: &str,
+        upstream: &str,
+        todo: &[engine::RebaseTodoItem],
+    ) -> Result<engine::RebaseState, AppError> {
+        let mut text = String::with_capacity(todo.len() * 48);
+        for item in todo {
+            // Whitelist: the action lands verbatim in the todo file, and git
+            // would happily accept `exec` there.
+            let action = match item.action.as_str() {
+                "pick" | "squash" | "fixup" | "drop" => item.action.as_str(),
+                other => {
+                    return Err(AppError::internal(format!(
+                        "invalid rebase todo action: {other}"
+                    )));
+                }
+            };
+            if !parse::rebase_hash_valid(&item.hash) {
+                return Err(AppError::internal(format!(
+                    "invalid rebase commit id: {}",
+                    item.hash
+                )));
+            }
+            text.push_str(action);
+            text.push(' ');
+            text.push_str(&item.hash);
+            text.push('\n');
+        }
+        let todo_path = temp_todo_path();
+        std::fs::write(&todo_path, text).map_err(|e| {
+            AppError::internal(format!("cannot write rebase todo {:?}: {e}", todo_path))
+        })?;
+        // `sequence.editor` is run through the shell with git's own todo path
+        // appended, so `cp <ours>` copies our file over it. Forward slashes
+        // and quotes keep it working for profiles with spaces in the path.
+        let ours = todo_path.to_string_lossy().replace('\\', "/");
+        let editor = format!("sequence.editor=cp \"{ours}\"");
+        let args = ["-C", repo, "-c", editor.as_str(), "rebase", "-i", upstream];
+        let res = self.run(args, StdinMode::Null, None, None).await?;
+        // Temp file is only read by the child; a failed cleanup must not fail
+        // the operation (Windows may still hold it briefly).
+        let _ = std::fs::remove_file(&todo_path);
+        self.ensure_success(&res)?;
+        Ok(engine::RebaseState {
+            state: "finished".to_string(),
+            current_step: 0,
+            total_steps: 0,
+            current_commit: None,
+        })
     }
 
     async fn list_tags(&self, repo: &str) -> Result<Vec<engine::TagInfo>, AppError> {

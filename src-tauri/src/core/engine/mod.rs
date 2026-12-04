@@ -367,6 +367,16 @@ pub struct PullResult {
     pub fast_forward: bool,
 }
 
+/// One line of an interactive-rebase todo list. `hash` must be a commit in
+/// `<upstream>..HEAD`; `action` is one of `pick` / `squash` / `fixup` / `drop`
+/// (`reword` is deliberately absent: the app runs git with `GIT_EDITOR=true`,
+/// so a reword would silently keep the old message).
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct RebaseTodoItem {
+    pub action: String,
+    pub hash: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CommitResult {
     pub hash: String,
@@ -696,6 +706,45 @@ pub trait GitEngine: Send + Sync {
         branch: &str,
         upstream: Option<&str>,
     ) -> Result<(), AppError>;
+    /// Delete a branch **on the remote** (`git push <remote> --delete <branch>`).
+    /// Network op: goes through the credential/SSH injection path, and git
+    /// also drops the matching `refs/remotes/<remote>/<branch>` locally.
+    async fn delete_remote_branch(
+        &self,
+        repo: &str,
+        remote: &str,
+        branch: &str,
+    ) -> Result<(), AppError>;
+    /// Read `branch.<name>.description` (`git config --get`), `None` when
+    /// the key is unset. Works for remote-tracking names too
+    /// (`branch.origin/main.description`), which is where GUIs keep the
+    /// description of a remote branch.
+    async fn branch_description(&self, repo: &str, name: &str) -> Result<Option<String>, AppError>;
+    /// Write (or clear with `None`) `branch.<name>.description`. Dedicated
+    /// method instead of the generic config setter: branch names legitimately
+    /// contain `/` and non-ASCII, which the generic key validator rejects.
+    async fn set_branch_description(
+        &self,
+        repo: &str,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<(), AppError>;
+    /// Create a linked worktree at `path` checked out at `rev`
+    /// (`git worktree add`). When `rev` is a remote-tracking branch git
+    /// creates the tracking local branch; an existing local branch of the
+    /// same short name is reused instead.
+    async fn add_worktree(&self, repo: &str, path: &str, rev: &str) -> Result<(), AppError>;
+    /// Write a zip snapshot of `rev` to `out` (`git archive --format=zip`).
+    async fn archive(&self, repo: &str, rev: &str, out: &str) -> Result<(), AppError>;
+    /// Interactive rebase: replay `<upstream>..HEAD` (oldest first) applying
+    /// the per-commit actions in `todo`. Conflicts surface as errors and are
+    /// picked up by the operation banner, like plain `rebase`.
+    async fn interactive_rebase(
+        &self,
+        repo: &str,
+        upstream: &str,
+        todo: &[RebaseTodoItem],
+    ) -> Result<RebaseState, AppError>;
 
     // Tag
     async fn list_tags(&self, repo: &str) -> Result<Vec<TagInfo>, AppError>;

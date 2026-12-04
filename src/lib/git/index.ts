@@ -14,7 +14,7 @@ import type {
 import { addToast } from "$lib/stores/toast";
 import type { AppError } from "$lib/stores/toast";
 import { giterr } from "$lib/stores/giterr.svelte";
-import type { RepoMeta, RepoUiState } from "./bindings";
+import type { RebaseTodoItem, RepoMeta, RepoUiState } from "./bindings";
 
 // =====================
 // Types — generated from Rust by tauri-specta (ADR-009). `cargo test`
@@ -74,6 +74,7 @@ export type {
   OperationKind,
   OperationState,
   PeriodStats,
+  RebaseTodoItem,
   RecentRepo,
   RecoveryEntry,
   ReflogEntry,
@@ -293,6 +294,24 @@ export const git = {
   /** Set (or clear with null) the upstream tracking of a branch. */
   setUpstream: (id: RepoId, branch: string, upstream: string | null) =>
     wrap(commands.gitSetUpstream(id, branch, upstream)),
+  /** Delete a branch on the remote (`git push <remote> --delete <branch>`). */
+  deleteRemoteBranch: (id: RepoId, remote: string, branch: string) =>
+    wrap(commands.gitDeleteRemoteBranch(id, remote, branch)),
+  /** `branch.<name>.description`; null when the key is unset. */
+  branchDescription: (id: RepoId, name: string) =>
+    wrap(commands.gitBranchDescription(id, name)),
+  /** Write (or clear with null) a branch description. */
+  setBranchDescription: (id: RepoId, name: string, description: string | null) =>
+    wrap(commands.gitSetBranchDescription(id, name, description)),
+  /** Create a linked worktree at `path` checked out at `rev`. */
+  worktreeAdd: (id: RepoId, path: string, rev: string) =>
+    wrap(commands.gitWorktreeAdd(id, path, rev)),
+  /** Write a zip snapshot of `rev` to `out` (`git archive`). */
+  archive: (id: RepoId, rev: string, out: string) =>
+    wrap(commands.gitArchive(id, rev, out)),
+  /** Interactive rebase; `todo` is oldest-first. */
+  interactiveRebase: (id: RepoId, upstream: string, todo: RebaseTodoItem[]) =>
+    wrap(commands.gitInteractiveRebase(id, upstream, todo)),
 
   // ---- tags (P6) ----
   tags: (id: RepoId) => wrap(commands.gitTags(id)),

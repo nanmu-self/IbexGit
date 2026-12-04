@@ -78,6 +78,12 @@
       ...branches.map((b) => b.name),
       ...tags.map((t) => t.name),
     ];
+    // The caller may prefill a ref that is not in the pickers' universe
+    // (`HEAD`, a raw hash, a remote-tracking branch when none are listed):
+    // keep it selectable instead of rendering an empty <select>.
+    for (const extra of [left, right]) {
+      if (extra && !names.includes(extra)) names.push(extra);
+    }
     return [...new Set(names)].sort();
   });
 

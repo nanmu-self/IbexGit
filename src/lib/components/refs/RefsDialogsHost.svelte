@@ -19,6 +19,8 @@
   import StashDiffDialog from "./dialogs/StashDiffDialog.svelte";
   import BackupListDialog from "./dialogs/BackupListDialog.svelte";
   import RemoteDialog from "./dialogs/RemoteDialog.svelte";
+  import InteractiveRebaseDialog from "./dialogs/InteractiveRebaseDialog.svelte";
+  import { save } from "@tauri-apps/plugin-dialog";
   import { t } from "$lib/i18n";
   import { repos } from "$lib/stores/repos.svelte";
   import { refsData, loadRefsData } from "$lib/stores/refsdata.svelte";
@@ -30,6 +32,13 @@
 
   const active = $derived(repos.active);
   const repoId = $derived(repos.activeId);
+  /**
+   * Ref choices for merge/rebase/compare: local branches plus remote-tracking
+   * ones. Remote branches are legitimate merge/rebase/compare targets (the
+   * sidebar menu offers them), so the dialogs must be able to render them as
+   * options instead of showing a blank select for a prefilled value.
+   */
+  const refChoices = $derived([...(active?.branches ?? []), ...refsData.remoteBranches]);
 
   async function refreshAll(): Promise<void> {
     const id = repoId;
@@ -90,6 +99,23 @@
         break;
       case "deleteBranch":
         await askDeleteBranch(a.name);
+        break;
+      case "deleteRemoteBranch":
+        deleteRemoteTarget = { remote: a.remote, branch: a.branch };
+        deleteRemoteOpen = true;
+        break;
+      case "editDescription":
+        await openDescription(a.name);
+        break;
+      case "worktree":
+        openWorktree(a.rev);
+        break;
+      case "archive":
+        await runArchive(a.rev);
+        break;
+      case "interactiveRebase":
+        interactiveUpstream = a.upstream;
+        interactiveOpen = true;
         break;
       case "reset":
         resetInitialTarget = a.initialTarget ?? "";
@@ -278,6 +304,126 @@
       branchBusy = false;
     }
   }
+
+  // ===================== remote branch extras =====================
+  // Delete on the remote (git push --delete). Unlike the local delete this
+  // is a network op and cannot be undone — always confirm.
+  let deleteRemoteOpen = $state(false);
+  let deleteRemoteTarget = $state<{ remote: string; branch: string } | null>(null);
+
+  async function confirmDeleteRemoteBranch(): Promise<void> {
+    const id = repoId;
+    const target = deleteRemoteTarget;
+    if (id === null || !target) return;
+    branchBusy = true;
+    try {
+      await git.deleteRemoteBranch(id, target.remote, target.branch);
+      deleteRemoteOpen = false;
+      showToast(
+        "success",
+        t("refs.deleteRemote.done", { name: `${target.remote}/${target.branch}` })
+      );
+      await refreshAll();
+    } catch (e) {
+      normalizeError(e);
+    } finally {
+      branchBusy = false;
+    }
+  }
+
+  // Branch description lives in `branch.<name>.description` (local config);
+  // remote-tracking names are stored the same way, which is what GUIs do.
+  let descOpen = $state(false);
+  let descTarget = $state("");
+  let descValue = $state("");
+  let descBusy = $state(false);
+
+  async function openDescription(name: string): Promise<void> {
+    const id = repoId;
+    if (id === null) return;
+    descTarget = name;
+    descValue = "";
+    descOpen = true;
+    try {
+      descValue = (await git.branchDescription(id, name)) ?? "";
+    } catch (e) {
+      normalizeError(e);
+    }
+  }
+
+  async function submitDescription(value: string): Promise<void> {
+    const id = repoId;
+    if (id === null) return;
+    descBusy = true;
+    try {
+      // Empty input clears the key (`null` → git config --unset).
+      await git.setBranchDescription(id, descTarget, value || null);
+      descOpen = false;
+      showToast("success", t("refs.description.done", { name: descTarget }));
+    } catch (e) {
+      normalizeError(e);
+    } finally {
+      descBusy = false;
+    }
+  }
+
+  // Linked worktree: created next to the repo by default, then opened as a
+  // new tab so the user lands in it instead of hunting for the directory.
+  let worktreeOpen = $state(false);
+  let worktreeRev = $state("");
+  let worktreePath = $state("");
+  let worktreeBusy = $state(false);
+
+  function openWorktree(rev: string): void {
+    const a = repos.active;
+    if (!a) return;
+    const sep = a.path.includes("\\") ? "\\" : "/";
+    const cut = a.path.lastIndexOf(sep);
+    const parent = cut > 0 ? a.path.slice(0, cut) : a.path;
+    const short = rev.split("/").pop() ?? rev;
+    worktreeRev = rev;
+    worktreePath = `${parent}${sep}${a.name}-${short}`;
+    worktreeOpen = true;
+  }
+
+  async function submitWorktree(path: string): Promise<void> {
+    const id = repoId;
+    if (id === null) return;
+    worktreeBusy = true;
+    try {
+      await git.worktreeAdd(id, path, worktreeRev);
+      worktreeOpen = false;
+      showToast("success", t("refs.worktree.done", { path }));
+      await repos.openPath(path);
+    } catch (e) {
+      normalizeError(e);
+    } finally {
+      worktreeBusy = false;
+    }
+  }
+
+  // Archive: zip snapshot of the ref, written wherever the save dialog points.
+  async function runArchive(rev: string): Promise<void> {
+    const id = repoId;
+    const a = repos.active;
+    if (id === null || !a) return;
+    const sep = a.path.includes("\\") ? "\\" : "/";
+    const suggested = `${a.path}${sep}${rev.replace(/[\\/:]/g, "-")}.zip`;
+    try {
+      const out = await save({
+        defaultPath: suggested,
+        filters: [{ name: t("refs.archive.filter"), extensions: ["zip"] }],
+      });
+      if (!out) return;
+      await git.archive(id, rev, out);
+      showToast("success", t("refs.archive.done", { path: out }));
+    } catch (e) {
+      normalizeError(e);
+    }
+  }
+
+  let interactiveOpen = $state(false);
+  let interactiveUpstream = $state("");
 
   // ===================== reset / clean / backups =====================
   let resetOpen = $state(false);
@@ -741,7 +887,7 @@
 <MergeRebaseDialog
   bind:open={mergeOpen}
   bind:mode={mergeMode}
-  branches={active?.branches ?? []}
+  branches={refChoices}
   currentBranch={active?.branch ?? ""}
   initialTarget={mergeInitialTarget}
   {repoId}
@@ -749,10 +895,50 @@
   onexecute={doMergeRebase}
 />
 
+<!-- remote branch extras: delete / description / worktree / interactive rebase -->
+<ConfirmDialog
+  bind:open={deleteRemoteOpen}
+  title={t("refs.deleteRemote.title", {
+    name: deleteRemoteTarget ? `${deleteRemoteTarget.remote}/${deleteRemoteTarget.branch}` : "",
+  })}
+  description={t("refs.deleteRemote.desc", {
+    remote: deleteRemoteTarget?.remote ?? "",
+    branch: deleteRemoteTarget?.branch ?? "",
+  })}
+  confirmLabel={t("common.delete")}
+  destructive
+  onconfirm={confirmDeleteRemoteBranch}
+/>
+<InputDialog
+  bind:open={descOpen}
+  bind:value={descValue}
+  title={t("refs.description.title", { name: descTarget })}
+  description={t("refs.description.desc")}
+  label={t("refs.description.label")}
+  allowEmpty
+  busy={descBusy}
+  onsubmit={submitDescription}
+/>
+<InputDialog
+  bind:open={worktreeOpen}
+  bind:value={worktreePath}
+  title={t("refs.worktree.title")}
+  description={t("refs.worktree.desc", { name: worktreeRev })}
+  label={t("refs.worktree.label")}
+  busy={worktreeBusy}
+  onsubmit={submitWorktree}
+/>
+<InteractiveRebaseDialog
+  bind:open={interactiveOpen}
+  {repoId}
+  upstream={interactiveUpstream}
+  ondone={refreshAll}
+/>
+
 <!-- compare -->
 <CompareDialog
   bind:open={compareOpen}
-  branches={active?.branches ?? []}
+  branches={refChoices}
   tags={refsData.tags}
   initialLeft={compareLeft}
   initialRight={compareRight}

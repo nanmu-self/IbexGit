@@ -9,6 +9,16 @@ export type RefAction =
   | { kind: "renameBranch"; name: string }
   | { kind: "setUpstream"; branch: string; upstream?: string | null }
   | { kind: "deleteBranch"; name: string }
+  /** Delete a branch on the remote (`git push <remote> --delete`). */
+  | { kind: "deleteRemoteBranch"; remote: string; branch: string }
+  /** Read + edit `branch.<name>.description` (remote-tracking names allowed). */
+  | { kind: "editDescription"; name: string }
+  /** Create a linked worktree for `rev` and open it in a new tab. */
+  | { kind: "worktree"; rev: string }
+  /** Export a zip snapshot of `rev` (`git archive`). */
+  | { kind: "archive"; rev: string }
+  /** Interactive rebase over `<upstream>..HEAD`. */
+  | { kind: "interactiveRebase"; upstream: string }
   | { kind: "reset"; initialTarget?: string }
   | { kind: "clean" }
   | { kind: "backups" }

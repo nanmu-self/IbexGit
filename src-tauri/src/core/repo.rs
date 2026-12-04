@@ -849,6 +849,34 @@ mod tests {
         ) -> Result<(), AppError> {
             Err(err("set_branch_upstream"))
         }
+        async fn delete_remote_branch(&self, _: &str, _: &str, _: &str) -> Result<(), AppError> {
+            Err(err("delete_remote_branch"))
+        }
+        async fn branch_description(&self, _: &str, _: &str) -> Result<Option<String>, AppError> {
+            Err(err("branch_description"))
+        }
+        async fn set_branch_description(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+        ) -> Result<(), AppError> {
+            Err(err("set_branch_description"))
+        }
+        async fn add_worktree(&self, _: &str, _: &str, _: &str) -> Result<(), AppError> {
+            Err(err("add_worktree"))
+        }
+        async fn archive(&self, _: &str, _: &str, _: &str) -> Result<(), AppError> {
+            Err(err("archive"))
+        }
+        async fn interactive_rebase(
+            &self,
+            _: &str,
+            _: &str,
+            _: &[crate::core::engine::RebaseTodoItem],
+        ) -> Result<crate::core::engine::RebaseState, AppError> {
+            Err(err("interactive_rebase"))
+        }
         async fn list_tags(&self, _: &str) -> Result<Vec<TagInfo>, AppError> {
             Err(err("tags"))
         }
