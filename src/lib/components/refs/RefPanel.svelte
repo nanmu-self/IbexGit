@@ -527,14 +527,15 @@
 
 <!-- ============ shared context menu ============ -->
 {#if menu}
+  {@const flipUp = menu.y > window.innerHeight - 280}
+  {@const room = flipUp ? menu.y - 8 : window.innerHeight - menu.y - 8}
   <div
     id="ref-context-menu"
     class="fixed z-50 min-w-48 max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
     transition:fade={{ duration: 100 }}
-    style="left:{Math.min(menu.x, window.innerWidth - 230)}px;top:{Math.min(
-      menu.y,
-      Math.max(8, window.innerHeight - 470)
-    )}px"
+    style="left:{Math.max(8, Math.min(menu.x, window.innerWidth - 230))}px;{flipUp
+      ? `bottom:${window.innerHeight - menu.y}px;max-height:${Math.max(120, Math.min(room, window.innerHeight - 16))}px`
+      : `top:${menu.y}px;max-height:${Math.max(120, Math.min(room, window.innerHeight - 16))}px`}"
   >
     {#if menu.kind === "branch"}
       {@const b = menu.branch}
