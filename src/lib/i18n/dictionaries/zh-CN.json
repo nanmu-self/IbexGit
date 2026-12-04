@@ -509,6 +509,8 @@
   "refs.remote.removed": "远程 {name} 已移除",
   "refs.remote.none": "尚未配置远程",
   "refs.remote.noBranches": "暂无远程分支，先获取一次试试",
+  "refs.remote.expand": "展开远程分支",
+  "refs.remote.collapse": "折叠远程分支",
   "refs.remote.pruned": "已修剪 {name} 的过期跟踪引用",
   "refs.merge.title": "合并到当前分支",
   "refs.merge.desc": "将所选分支合并进 {branch}。预览列出将被合入的提交。",

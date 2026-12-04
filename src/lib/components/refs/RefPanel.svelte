@@ -189,6 +189,35 @@
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  // ---- per-remote collapse ------------------------------------------
+  // A repo may have several remotes. Keep the first one open and fold the
+  // rest; state is session-local and keyed by repo so switching tabs is safe.
+  let remoteCollapsed = $state<Record<string, boolean>>({});
+  let remoteStateMark = "";
+
+  $effect(() => {
+    const id = repos.activeId ?? "";
+    const names = remotes.map((r) => r.name);
+    const mark = `${id}|${names.join("\u0000")}`;
+    if (mark === remoteStateMark) return;
+    remoteStateMark = mark;
+    const next = { ...remoteCollapsed };
+    names.forEach((name, i) => {
+      const key = `${id}:${name}`;
+      if (!(key in next)) next[key] = names.length > 1 && i > 0;
+    });
+    remoteCollapsed = next;
+  });
+
+  function isRemoteCollapsed(name: string): boolean {
+    return remoteCollapsed[`${repos.activeId ?? ""}:${name}`] ?? false;
+  }
+
+  function toggleRemote(name: string): void {
+    const key = `${repos.activeId ?? ""}:${name}`;
+    remoteCollapsed = { ...remoteCollapsed, [key]: !isRemoteCollapsed(name) };
+  }
+
   // Reload refs data on repo switch or when an event could have moved a ref.
   // Keyed on `refsEpoch`, not `lastRefreshMs`: the latter ticks on every
   // worktree save, and each reload costs five git children.
@@ -456,35 +485,46 @@
     {#if expanded.has("remote")}
       <ul class="pb-1">
         {#each remotes as r (r.name)}
+          {@const remoteBranchesList = branchesOf(r.name)}
           <li class="min-w-0"><div
             class="flex cursor-default items-center gap-1.5 rounded px-2 py-[3px] text-[13px] hover:bg-accent/70"
             role="button"
             tabindex="0"
+            title={isRemoteCollapsed(r.name) ? t("refs.remote.expand") : t("refs.remote.collapse")}
+            onclick={() => toggleRemote(r.name)}
             oncontextmenu={(e) => openMenu(e, (x, y) => ({ kind: "remote", remote: r, x, y }))}
             onkeydown={(e) => e.key === "Enter" && fetchRemote(r.name)}
           >
+            {#if isRemoteCollapsed(r.name)}
+              <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
+            {:else}
+              <ChevronDown class="size-3 shrink-0 text-muted-foreground" />
+            {/if}
             <GitFork class="size-3 shrink-0 text-muted-foreground/50" />
             <span class="min-w-0 flex-1 truncate" title={r.fetch_url}>{r.name}</span>
+            <span class="shrink-0 text-[10px] text-muted-foreground">{remoteBranchesList.length}</span>
           </div>
-          {#each branchesOf(r.name) as rb (rb.info.full_name)}
-            <div
-              class="group ml-3 flex cursor-default items-center gap-1.5 rounded px-2 py-[3px] text-[13px] hover:bg-accent/70"
-              role="button"
-              tabindex="0"
-              title={rb.info.name}
-              ondblclick={() => checkoutRemote(r.name, rb.name)}
-              oncontextmenu={(e) =>
-                openMenu(e, (x, y) => ({ kind: "remoteBranch", remote: r.name, branch: rb.info, localName: rb.name, x, y }))}
-              onkeydown={(e) => e.key === "Enter" && checkoutRemote(r.name, rb.name)}
-            >
-              <GitBranch class="size-3 shrink-0 text-muted-foreground/50" />
-              <span class="min-w-0 flex-1 truncate">{rb.name}</span>
-            </div>
-          {:else}
-            <p class="ml-3 px-2 py-[3px] text-[11px] text-muted-foreground">
-              {t("refs.remote.noBranches")}
-            </p>
-          {/each}
+          {#if !isRemoteCollapsed(r.name)}
+            {#each remoteBranchesList as rb (rb.info.full_name)}
+              <div
+                class="group ml-3 flex cursor-default items-center gap-1.5 rounded px-2 py-[3px] text-[13px] hover:bg-accent/70"
+                role="button"
+                tabindex="0"
+                title={rb.info.name}
+                ondblclick={() => checkoutRemote(r.name, rb.name)}
+                oncontextmenu={(e) =>
+                  openMenu(e, (x, y) => ({ kind: "remoteBranch", remote: r.name, branch: rb.info, localName: rb.name, x, y }))}
+                onkeydown={(e) => e.key === "Enter" && checkoutRemote(r.name, rb.name)}
+              >
+                <GitBranch class="size-3 shrink-0 text-muted-foreground/50" />
+                <span class="min-w-0 flex-1 truncate">{rb.name}</span>
+              </div>
+            {:else}
+              <p class="ml-3 px-2 py-[3px] text-[11px] text-muted-foreground">
+                {t("refs.remote.noBranches")}
+              </p>
+            {/each}
+          {/if}
           </li>
         {:else}
           <li class="px-2 py-1 text-xs text-muted-foreground">{t("refs.remote.none")}</li>

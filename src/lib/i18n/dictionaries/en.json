@@ -509,6 +509,8 @@
   "refs.remote.removed": "Remote {name} removed",
   "refs.remote.none": "No remotes configured",
   "refs.remote.noBranches": "No remote branches — fetch first",
+  "refs.remote.expand": "Expand remote branches",
+  "refs.remote.collapse": "Collapse remote branches",
   "refs.remote.pruned": "Pruned stale tracking refs of {name}",
   "refs.merge.title": "Merge into current branch",
   "refs.merge.desc": "Merge the selected branch into {branch}. The preview lists the incoming commits.",
