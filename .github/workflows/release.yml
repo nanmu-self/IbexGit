@@ -133,3 +133,81 @@ jobs:
             }
             console.log("OK latest.json[" + key + "] = " + latest.platforms[key].url.split("/").pop());
           '
+
+  # tauri-action 生成的 latest.json 里，各平台 url 是
+  # https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>。
+  # 该端点走 GitHub REST API，匿名配额仅 60 次/小时；用户与别人共享出口 IP
+  # （代理 / NAT）时很容易撞上 403 Forbidden，应用内下载直接失败。
+  # 浏览器直链 github.com/<owner>/<repo>/releases/download/<tag>/<file> 指向
+  # 同一个资产、最终落到同一个 release-assets 签名 blob，内容与签名校验完全等价，
+  # 但不消耗 API 配额。等所有平台上传完再统一改写并原地覆盖。
+  finalize-updater-json:
+    name: 'Rewrite updater URLs to direct links'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rewrite asset URLs in latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          TMP="$(mktemp -d)"
+
+          # 用 release assets 自带的 browser_download_url 做映射，不自己拼
+          # tag/文件名（tauri 的命名规则容易拼错）。经 release id 取 assets，
+          # 避免 /releases/tags/{tag} 内嵌 assets 的默认分页截断。
+          RELEASE_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.id')"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" > "${TMP}/assets.json"
+          gh release download "${TAG}" -p latest.json -D "${TMP}" --clobber -R "${GITHUB_REPOSITORY}"
+
+          node - "${TMP}/assets.json" "${TMP}/latest.json" <<'NODE'
+          const fs = require('fs');
+          const [assetsPath, latestPath] = process.argv.slice(2);
+          const assets = JSON.parse(fs.readFileSync(assetsPath, 'utf8'));
+          const latest = JSON.parse(fs.readFileSync(latestPath, 'utf8'));
+
+          const byId = new Map();
+          for (const asset of assets) {
+            byId.set(String(asset.id), asset.browser_download_url);
+          }
+
+          let changed = 0;
+          const marker = '/releases/assets/';
+          for (const [target, platform] of Object.entries(latest.platforms ?? {})) {
+            const url = platform.url ?? '';
+            const at = url.indexOf(marker);
+            if (!url.startsWith('https://api.github.com/repos/') || at < 0) continue;
+            const id = url.slice(at + marker.length);
+            const direct = byId.get(id);
+            if (!direct) {
+              console.error(`latest.json[${target}] 的 asset ${id} 不在 release 资产列表里`);
+              process.exit(1);
+            }
+            platform.url = direct;
+            changed++;
+            console.log(`  ${target} -> ${direct.split('/').pop()}`);
+          }
+
+          if (changed === 0) {
+            console.log('latest.json 里没有 API 形式的 URL（已是直链），跳过改写。');
+          } else {
+            // 兜底断言：改写后不得残留 api.github.com，也不得丢签名
+            for (const [target, platform] of Object.entries(latest.platforms ?? {})) {
+              if ((platform.url ?? '').includes('api.github.com')) {
+                console.error(`latest.json[${target}] 仍指向 api.github.com`);
+                process.exit(1);
+              }
+              if (!platform.signature) {
+                console.error(`latest.json[${target}] 缺少 signature`);
+                process.exit(1);
+              }
+            }
+            fs.writeFileSync(latestPath, JSON.stringify(latest, null, 2) + '\n');
+            console.log(`已改写 ${changed} 个平台的下载地址。`);
+          }
+          NODE
+
+          # --clobber 原地替换同名 asset，下载路径不变：
+          # 已安装客户端下次 check() 就能拿到直链版本，无需先升级。
+          gh release upload "${TAG}" "${TMP}/latest.json" --clobber -R "${GITHUB_REPOSITORY}"
