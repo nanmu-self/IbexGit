@@ -7,6 +7,7 @@
   import { Button } from "$lib/components/ui/button";
   import { t } from "$lib/i18n";
   import { giterr } from "$lib/stores/giterr.svelte";
+  import { appDialogs } from "$lib/stores/appdialogs.svelte";
   import { repos } from "$lib/stores/repos.svelte";
   import { git, normalizeError } from "$lib/git";
   import { showToast } from "$lib/stores/toast";
@@ -83,6 +84,19 @@
     <Dialog.Footer>
       <Button variant="ghost" size="sm" onclick={() => (giterr.showRaw = !giterr.showRaw)}>
         {giterr.showRaw ? t("giterr.hideOutput") : t("giterr.showOutput")}
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        onclick={() => {
+          // 先关掉本对话框：两个 Radix 模态叠着会互相抢焦点；命令日志里
+          // 本来就有刚失败的那条命令（含退出码/耗时/stderr），看它比停在
+          // 这条 toast 上更有信息量。
+          giterr.close();
+          appDialogs.openOpLog();
+        }}
+      >
+        {t("giterr.commandLog")}
       </Button>
       <Button variant="outline" size="sm" onclick={() => giterr.close()}>
         {t("common.close")}

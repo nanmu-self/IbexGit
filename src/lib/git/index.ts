@@ -73,6 +73,7 @@ export type {
   NetConfig,
   OperationKind,
   OperationState,
+  OpLogEntry,
   PeriodStats,
   RebaseTodoItem,
   RecentRepo,
@@ -528,6 +529,18 @@ export const app = {
   openTerminal: (path: string) => wrap(commands.appOpenTerminal(path)),
   /** Open the system file manager entering a directory (toolbar). */
   openFolder: (path: string) => wrap(commands.appOpenFolder(path)),
+};
+
+/**
+ * 仓库命令诊断：本仓最近执行过的 git 子进程（菜单「仓库 → 命令日志」）。
+ * 数据源是 Rust 侧进程内环形缓冲（core/oplog.rs，按 RepoId 分桶），
+ * 不是 `{appData}/logs` 下的文件日志——那份是全应用交错且命令行只在
+ * debug 级出现，没法按仓库切。详见 core/oplog.rs 模块头。
+ */
+export const oplog = {
+  /** 最新在前。 */
+  list: (id: RepoId) => wrap(commands.opLogList(id)),
+  clear: (id: RepoId) => wrap(commands.opLogClear(id)),
 };
 
 /**

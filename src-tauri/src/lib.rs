@@ -111,6 +111,7 @@ pub mod core {
     pub mod folder;
     pub mod graph;
     pub mod logs;
+    pub mod oplog;
     pub mod proctree;
     pub mod recovery;
     pub mod repo;
@@ -135,6 +136,8 @@ pub fn specta_builder<R: tauri::Runtime>() -> tauri_specta::Builder<R> {
             commands::repo_open,
             commands::repo_close,
             commands::repo_list,
+            commands::oplog::op_log_list,
+            commands::oplog::op_log_clear,
             commands::git_status,
             commands::git_stage,
             commands::git_unstage,
@@ -439,11 +442,16 @@ pub fn run() {
             app.manage(git_caps);
 
             // Git engine stack: runner → cli engine → repo manager.
+            // 命令日志挂在 runner 上（所有 git 子进程的唯一漏斗），同一份
+            // Arc 也交给 Tauri state，供 op_log_list / op_log_clear 读取。
+            let op_log = std::sync::Arc::new(crate::core::oplog::OpLog::new());
             let runner =
-                crate::core::runner::GitProcessRunner::with_net_config(120, net_config.clone());
+                crate::core::runner::GitProcessRunner::with_net_config(120, net_config.clone())
+                    .with_op_log(op_log.clone());
             let engine: std::sync::Arc<dyn crate::core::engine::GitEngine> =
                 std::sync::Arc::new(crate::core::engine::CliEngine::new(runner, &git_path));
             app.manage(crate::core::repo::RepoManager::new(engine));
+            app.manage(op_log);
 
             // Clone task registry (P7): taskId → CancelToken.
             app.manage(crate::commands::net::CloneTasks::default());

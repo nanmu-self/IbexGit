@@ -31,6 +31,8 @@ class AppDialogsStore {
   /** 仓库级常用配置（.git/config）对话框；null = 当前活动仓库。 */
   repoSettingsOpen = $state(false);
   repoSettingsRepoId = $state<RepoId | null>(null);
+  /** 本仓命令日志（诊断面板，数据源 core/oplog.rs）。 */
+  opLogOpen = $state(false);
 
   openPalette(): void {
     this.paletteOpen = true;
@@ -61,6 +63,11 @@ class AppDialogsStore {
   openRepoSettings(repoId: RepoId | null = null): void {
     this.repoSettingsRepoId = repoId;
     this.repoSettingsOpen = true;
+  }
+
+  /** 命令日志：没有活动仓库时菜单项本身是禁用的，这里不额外兜底。 */
+  openOpLog(): void {
+    this.opLogOpen = true;
   }
 }
 

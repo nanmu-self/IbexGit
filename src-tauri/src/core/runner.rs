@@ -1,6 +1,9 @@
 use crate::core::error::AppError;
+use crate::core::oplog::{OpLog, OpRecord};
 use crate::core::proctree::TreeChild;
+use crate::core::repo::RepoId;
 use std::io;
+use std::path::Path;
 use std::process;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -289,11 +292,11 @@ pub(crate) fn compact_output(s: &str, max_chars: usize) -> String {
     }
 }
 
-/// spawn 前的执行日志（debug）：完整命令行（参数已脱敏）。一次推送
-/// 能否复现、推到哪个 remote/branch，都靠这一行对账。
-fn log_exec(program: &str, args: &[&str]) {
-    let joined = args
-        .iter()
+/// 参数拼成一行命令：逐个脱敏，含空白的整体加引号。tracing 的命令行
+/// 日志与命令日志面板共用（面板额外剥掉 `-C <repo>` 前缀），两份展示
+/// 必须同源，否则面板里看到的东西不可信。
+pub(crate) fn format_args(args: &[&str]) -> String {
+    args.iter()
         .map(|a| {
             let sanitized = sanitize_arg(a);
             if sanitized.contains(char::is_whitespace) {
@@ -303,8 +306,35 @@ fn log_exec(program: &str, args: &[&str]) {
             }
         })
         .collect::<Vec<_>>()
-        .join(" ");
-    tracing::debug!(program = %program, args = %joined, "git exec");
+        .join(" ")
+}
+
+/// spawn 前的执行日志（debug）：完整命令行（参数已脱敏）。一次推送
+/// 能否复现、推到哪个 remote/branch，都靠这一行对账。
+fn log_exec(program: &str, args: &[&str]) {
+    tracing::debug!(program = %program, args = %format_args(args), "git exec");
+}
+
+/// 从参数里解读仓库归属：`-C <path>` 是引擎给每条仓库内命令加的前缀，
+/// 也是**唯一**的工作目录通道（`CliEngine` 不用 `current_dir`）。
+///
+/// 取**第一个** `-C`：git 的全局选项必须排在子命令之前，所以我们自己那个
+/// `-C` 一定在 `git commit -C <ref>` 这类子命令选项之前。返回 `-C` 的下标与
+/// 路径哈希出的 [`RepoId`]（与 `RepoManager` 同一算法，可直接当键用）。
+fn repo_arg(args: &[&str]) -> Option<(usize, RepoId)> {
+    let at = args.iter().position(|a| *a == "-C")?;
+    let path = args.get(at + 1)?;
+    Some((at, RepoId::new(Path::new(path))))
+}
+
+/// 去掉 `-C <repo>` 后的 argv：面板本身就属于某个仓库，再带一遍路径是噪音
+/// （且路径带空格时它会是整行里最难读的那段）。
+fn strip_repo_arg<'a>(args: &[&'a str], at: usize) -> Vec<&'a str> {
+    args.iter()
+        .enumerate()
+        .filter(|(i, _)| *i != at && *i != at + 1)
+        .map(|(_, a)| *a)
+        .collect()
 }
 
 /// 执行后的结果日志：成功 debug；非零退出 / 执行失败 warn（附 stderr
@@ -354,6 +384,9 @@ pub struct GitProcessRunner {
     /// 可选的隔离 git 配置路径；设了就注入 `GIT_CONFIG_GLOBAL` + `GIT_CONFIG_NOSYSTEM=1`，
     /// 绕过 `.cmd` wrapper 中间层。
     git_config_global: Option<String>,
+    /// 本仓命令日志（诊断面板数据源，见 [`crate::core::oplog`]）。
+    /// 未挂时是空操作——测试与 helper 子进程都不需要它。
+    op_log: Option<Arc<OpLog>>,
 }
 
 enum RunOutcome {
@@ -369,6 +402,7 @@ impl GitProcessRunner {
             no_prompt: true,
             net_config: SharedNetConfig::new(),
             git_config_global: None,
+            op_log: None,
         }
     }
 
@@ -380,7 +414,14 @@ impl GitProcessRunner {
             no_prompt: true,
             net_config,
             git_config_global: None,
+            op_log: None,
         }
+    }
+
+    /// 挂上本仓命令日志（lib.rs 启动时注入，管理器侧持有同一份 Arc）。
+    pub fn with_op_log(mut self, op_log: Arc<OpLog>) -> Self {
+        self.op_log = Some(op_log);
+        self
     }
 
     /// 构造时指定隔离 git config 路径（测试专用）。runner 会自行注入
@@ -395,11 +436,53 @@ impl GitProcessRunner {
             no_prompt: true,
             net_config: SharedNetConfig::new(),
             git_config_global: Some(git_config_global.into()),
+            op_log: None,
         }
     }
 
     pub fn net_config(&self) -> SharedNetConfig {
         self.net_config.clone()
+    }
+
+    /// 把刚跑完的一条命令记进本仓命令日志（未挂 OpLog / 无仓库上下文时
+    /// 空操作）。故意放在 runner —— 所有 git 子进程的唯一漏斗，而不是
+    /// 每个 `GitEngine` 方法上：用户问的是「这个仓库到底跑了哪些 git 命令」,
+    /// 包括 `status`/`diff` 这些由界面间接触发的读取。
+    fn record_op(&self, args: &[&str], elapsed_ms: u64, res: &Result<RawResult, AppError>) {
+        let Some(log) = self.op_log.as_ref() else {
+            return;
+        };
+        let Some((at, repo)) = repo_arg(args) else {
+            return;
+        };
+        let command = format_args(&strip_repo_arg(args, at));
+        // stderr 只留压缩尾部 400 字符：完整输出可能几 MB，而面板要回答的是
+        // "为什么挂了"；成功路径也留（网络命令的远端回复写在 stderr）。
+        let stderr = match res {
+            Ok(out) => compact_output(&out.stderr, 400),
+            Err(e) => e.to_string(),
+        };
+        // 被信号杀死时 exit 为 None，但 duration/spawn 仍然有效。
+        let (exit, duration_ms, spawn_ms, stdout_bytes) = match res {
+            Ok(out) => (
+                out.exit_code,
+                out.duration_ms,
+                out.spawn_ms,
+                out.stdout.len(),
+            ),
+            Err(_) => (None, elapsed_ms, 0, 0),
+        };
+        log.record(
+            repo,
+            OpRecord {
+                command: &command,
+                exit,
+                duration_ms,
+                spawn_ms,
+                stdout_bytes,
+                stderr: &stderr,
+            },
+        );
     }
 
     /// Build a base command with common flags. `ssh` 为本条命令的 SSH
@@ -555,6 +638,7 @@ impl GitProcessRunner {
         ssh: SshOverride,
     ) -> Result<RawResult, AppError> {
         log_exec(git, args);
+        let started = Instant::now();
         let mut cmd = self.base_command(git, ssh);
         cmd.args(args);
         cmd.stdout(process::Stdio::piped());
@@ -584,6 +668,7 @@ impl GitProcessRunner {
             )
             .await;
         log_exit(git, &res);
+        self.record_op(args, started.elapsed().as_millis() as u64, &res);
         res
     }
 
@@ -598,6 +683,7 @@ impl GitProcessRunner {
         on_line: Arc<dyn Fn(String) + Send + Sync>,
         ssh: SshOverride,
     ) -> Result<ProcessResult, AppError> {
+        let started = Instant::now();
         let mut cmd = self.base_command(git, ssh);
         cmd.args(args);
         cmd.stdout(process::Stdio::piped());
@@ -615,6 +701,7 @@ impl GitProcessRunner {
             )
             .await;
         log_exit(git, &res);
+        self.record_op(args, started.elapsed().as_millis() as u64, &res);
         res.and_then(|out| {
             let stdout = String::from_utf8(out.stdout).map_err(|_| RunnerError::Utf8)?;
             Ok(ProcessResult {
@@ -839,6 +926,41 @@ mod tests {
         assert_eq!(sanitize_arg("C:\\some path\\repo"), "C:\\some path\\repo");
         // URL 里 @ 在 scheme 前（如邮件参数）不误伤：无 :// 不处理。
         assert_eq!(sanitize_arg("a@b:c"), "a@b:c");
+    }
+
+    #[test]
+    fn repo_arg_finds_repo_and_ignores_subcommand_flags() {
+        let repo = "/tmp/some repo";
+        let args = ["-C", repo, "status", "--porcelain"];
+        let (at, id) = repo_arg(&args).expect("leading -C must yield a repo");
+        assert_eq!(at, 0);
+        assert_eq!(id, RepoId::new(Path::new(repo)));
+        // 面板里去掉 `-C <repo>`，保留其余参数。
+        assert_eq!(strip_repo_arg(&args, at), ["status", "--porcelain"]);
+
+        // `-C` 排在子命令之后（如 `git -c x -C repo log`）：仍能识别，
+        // 且 `git commit -C <ref>` 这类子命令选项不会抢先被当成仓库。
+        let args = ["-c", "core.quotepath=false", "-C", repo, "log", "-1"];
+        assert_eq!(repo_arg(&args).unwrap().0, 2);
+        let args = ["-C", repo, "commit", "-C", "HEAD"];
+        assert_eq!(repo_arg(&args).unwrap().0, 0);
+
+        // 无仓库上下文（clone）：不记录属任何仓库。
+        assert!(repo_arg(&["clone", "--", "url", "dest"]).is_none());
+        // 尾巴上的裸 `-C`：无值，不当仓库。
+        assert!(repo_arg(&["status", "-C"]).is_none());
+    }
+
+    #[test]
+    fn format_args_masks_and_quotes() {
+        assert_eq!(
+            format_args(&["push", "https://u:p@h/r.git", "main"]),
+            "push https://***@h/r.git main"
+        );
+        assert_eq!(
+            format_args(&["-C", "/tmp/a b", "log"]),
+            "-C \"/tmp/a b\" log"
+        );
     }
 
     #[test]
