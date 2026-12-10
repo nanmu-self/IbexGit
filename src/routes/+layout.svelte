@@ -4,6 +4,7 @@
   import CommandPalette from "$lib/components/palette/CommandPalette.svelte";
   import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
 import RepoSettingsDialog from "$lib/components/settings/RepoSettingsDialog.svelte";
+  import OpLogDialog from "$lib/components/diagnostics/OpLogDialog.svelte";
   import { settings } from "$lib/stores/settings.svelte";
 import { appDialogs } from "$lib/stores/appdialogs.svelte";
   import { repos } from "$lib/stores/repos.svelte";
@@ -152,4 +153,5 @@ import { appDialogs } from "$lib/stores/appdialogs.svelte";
   bind:open={appDialogs.repoSettingsOpen}
   repoId={appDialogs.repoSettingsRepoId}
 />
+<OpLogDialog />
 <UpdateDialog />

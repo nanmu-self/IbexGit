@@ -122,6 +122,7 @@ IbexGit 是一款对齐 Fork / GitButler / SmartGit 核心工作流的开源 Git
 - 全功能菜单栏 + 全局快捷键体系 + 命令面板（Ctrl+Shift+P，模糊搜索 + 最近使用）
 - 设置中心：主题、语言（中/英）、Git 路径与 pull 策略、网络（代理 / SSH key）、凭据管理、SSH 密钥生成、日志级别热更、Git 配置查看器
 - 仓库级设置：仓库专属 SSH 密钥（`ibexgit.sshkey` 三态）、常用 git 配置编辑
+- 仓库命令日志（仓库菜单 → 命令日志，失败对话框可直达）：本仓最近执行过的 git 子进程（命令行已脱敏、退出码 / 耗时 / `spawn` 耗时 / stderr 尾部），进程内环形缓冲、与日志级别无关、不落盘，仓库关闭即释放
 - AI 助手（自带 Key）：智能提交消息（diff → 消息，可重新生成多方案）、日报 / 周报生成（跨仓库聚合、map-reduce）；支持 OpenAI 兼容端点 / Anthropic / Ollama（本地离线），隐私排除规则 + 发送前预览，**API Key 只存 OS keychain，绝不进 WebView**
 
 ## 技术栈与架构
@@ -134,7 +135,7 @@ IbexGit 是一款对齐 Fork / GitButler / SmartGit 核心工作流的开源 Git
 | Git 引擎 | 系统 git CLI（≥ 2.40）+ `--porcelain` 自写解析器 |
 | 凭据存储 | OS keychain（Windows 凭据管理器 / macOS Keychain / Linux keyutils） |
 | 类型同步 | tauri-specta：`#[tauri::command]` → 生成 TS 绑定（编译期对齐） |
-| 日志 | tracing + 按天滚动文件日志 |
+| 日志 | tracing + 按天滚动文件日志；本仓命令环形缓冲（诊断面板，不落盘） |
 
 标准调用链：**UI → commands（写持 per-repo WriteGate、读取信号量）→ GitEngine（CliEngine 实现）→ GitProcessRunner → git**；长任务经 TaskManager 执行并推送进度事件。
 

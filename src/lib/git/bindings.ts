@@ -12,6 +12,10 @@ export const commands = {
 	repoOpen: (path: string) => __TAURI_INVOKE<[RepoId_Serialize, string]>("repo_open", { path }),
 	repoClose: (id: RepoId_Deserialize) => __TAURI_INVOKE<null>("repo_close", { id }),
 	repoList: () => __TAURI_INVOKE<([RepoId_Serialize, string])[]>("repo_list"),
+	/**  该仓库最近 [`crate::core::oplog::OP_LOG_CAP`] 条命令，最新在前。 */
+	opLogList: (id: RepoId_Deserialize) => __TAURI_INVOKE<OpLogEntry[]>("op_log_list", { id }),
+	/**  清空该仓库的命令日志（保留空桶：面板从"此刻"重新累积）。 */
+	opLogClear: (id: RepoId_Deserialize) => __TAURI_INVOKE<null>("op_log_clear", { id }),
 	gitStatus: (id: RepoId_Deserialize) => __TAURI_INVOKE<FileStatus_Serialize[]>("git_status", { id }),
 	gitStage: (id: RepoId_Deserialize, paths: string[]) => __TAURI_INVOKE<null>("git_stage", { id, paths }),
 	gitUnstage: (id: RepoId_Deserialize, paths: string[]) => __TAURI_INVOKE<null>("git_unstage", { id, paths }),
@@ -1206,6 +1210,34 @@ export type NetConfig = {
 	proxy_mode: string,
 	proxy_url: string | null,
 	ssh_key_path: string | null,
+};
+
+/**
+ *  诊断面板展示的一条 git 子进程记录。
+ * 
+ *  时间/计数在线上用 f64：u64 超出 JS 安全整数且 specta 禁止导出，
+ *  这里所有值都远小于 2^53（同 `recovery::RecoveryEntry` 的约定）。
+ */
+export type OpLogEntry = {
+	/**  全局单调递增序号（跨仓库），前端据此判断有无新条目。 */
+	seq: number | null,
+	/**  记录时刻（Unix 毫秒）；前端按本地时区格式化。 */
+	at_ms: number | null,
+	/**  脱敏后的命令行，已去掉 `-C <repo>` 前缀（面板本身属于某个仓库）。 */
+	command: string,
+	/**  退出码；`None` = 被取消 / 超时 / 无法启动。 */
+	exit: number | null,
+	/**  进程总耗时（含创建）。 */
+	duration_ms: number | null,
+	/**  其中"创建子进程"那部分（Windows 上是主要成本，见 runner）。 */
+	spawn_ms: number | null,
+	/**  stdout 字节数（只留数量，不留内容）。 */
+	stdout_bytes: number,
+	/**
+	 *  stderr 压缩尾部（400 字符以内）。成功的命令也可能有内容
+	 *  （`Everything up-to-date` / `main -> main` 都写在 stderr）。
+	 */
+	stderr: string,
 };
 
 /**  In-progress repository operation (P8 仓库状态头: merge/rebase/…). */

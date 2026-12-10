@@ -19,6 +19,7 @@ use tauri::State;
 pub mod ai;
 pub mod app;
 pub mod net;
+pub mod oplog;
 pub mod ssh;
 pub mod task;
 pub mod workspace;
@@ -72,8 +73,11 @@ pub async fn repo_close(
     id: RepoId,
     repos: State<'_, RepoManager>,
     hub: State<'_, WatcherHub>,
+    ops: State<'_, std::sync::Arc<crate::core::oplog::OpLog>>,
 ) -> Result<(), AppError> {
     hub.remove_repo(id).await;
+    // 命令日志跟随仓库生命周期：关掉就不再为它留着（重新打开会重新累积）。
+    ops.forget(id);
     repos.close(id).await
 }
 

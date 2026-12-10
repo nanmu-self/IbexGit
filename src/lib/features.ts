@@ -368,6 +368,18 @@ export const FEATURES: Feature[] = [
       if (needsActiveRepo()) appDialogs.openAiReport();
     },
   },
+  {
+    // 诊断入口：本仓最近跑过的 git 子命令（用户看不到 GUI 背后的命令行，
+    // 出问题时这是最小证据）。数据源见 core/oplog.rs。
+    id: "repo.opLog",
+    labelKey: "menu.repo.opLog",
+    section: "repository",
+    group: 6,
+    order: 0,
+    needsRepo: true,
+    keywords: "command log output diagnostics troubleshoot 命令 日志 诊断 排查",
+    run: () => appDialogs.openOpLog(),
+  },
 
   // ---- Help ----
   {
