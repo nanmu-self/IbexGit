@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { browser } from "$app/environment";
+  import { fade, fly } from "svelte/transition";
   import { Button } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
   import { t } from "$lib/i18n";
   import { repos } from "$lib/stores/repos.svelte";
   import { pickRepo } from "$lib/repo-picker";
@@ -8,7 +11,33 @@
   import CloudDownload from "@lucide/svelte/icons/cloud-download";
   import FilePlus from "@lucide/svelte/icons/file-plus";
   import Folder from "@lucide/svelte/icons/folder";
+  import Search from "@lucide/svelte/icons/search";
   import X from "@lucide/svelte/icons/x";
+
+  const reduceMotion =
+    browser && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const itemIn = { y: 6, duration: reduceMotion ? 0 : 140 };
+  const emptyIn = { duration: reduceMotion ? 0 : 140 };
+
+  let query = $state("");
+  const filteredRecents = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return repos.recent;
+    return repos.recent.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        r.path.toLowerCase().includes(q) ||
+        (repos.groupName(repos.groupOf(r.path)) ?? "").toLowerCase().includes(q),
+    );
+  });
+
+  // Fixed row height + a container sized from the *total* recent count (not the
+  // filtered count): filtering swaps items inside a stable box, so the centered
+  // welcome column never jumps vertically while typing.
+  const ROW_H = 54;
+  const listHeight = $derived(
+    `min(${Math.min(Math.max(repos.recent.length, 1), 6) * ROW_H + 2}px, 42vh)`,
+  );
 </script>
 
 <!-- Column flex + my-auto on the child: vertically centered while content fits,
@@ -57,50 +86,95 @@
           {t("welcome.recentEmpty")}
         </div>
       {:else}
-        <!-- Bounded height: 20 recents would otherwise stretch the welcome page
-             past the window and bury the actions above the fold. -->
-        <ul class="max-h-[min(20rem,42vh)] divide-y overflow-y-auto overscroll-contain rounded-lg border">
-          {#each repos.recent as r (r.path)}
-            <li>
-              <div
-                class="group flex cursor-pointer items-center gap-2.5 px-3 py-2 hover:bg-accent/50"
-                role="button"
-                tabindex="0"
-                onclick={() => repos.openPath(r.path)}
-                onkeydown={(e) => {
-                  if (e.key === "Enter") void repos.openPath(r.path);
-                }}
-              >
-                <Folder class="size-4 shrink-0 text-muted-foreground" />
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-1.5">
-                    <span class="truncate text-sm">{r.name}</span>
-                    {#if repos.groupName(repos.groupOf(r.path))}
-                      <span
-                        class="shrink-0 rounded border px-1 py-px text-[10px] leading-none text-muted-foreground"
-                        title={repos.groupName(repos.groupOf(r.path)) ?? ""}
-                      >
-                        {repos.groupName(repos.groupOf(r.path))}
-                      </span>
-                    {/if}
-                  </div>
-                  <div class="truncate text-[11px] text-muted-foreground">{r.path}</div>
-                </div>
-                <button
-                  type="button"
-                  class="rounded p-1 text-muted-foreground/50 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    void repos.forgetRecent(r.path);
-                  }}
-                  title={t("tabs.close")}
+        <div class="relative mb-2">
+          <Search
+            class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            bind:value={query}
+            placeholder={t("welcome.recentSearch")}
+            class="h-8 pr-8 pl-8 text-[13px]"
+            aria-label={t("welcome.recentSearch")}
+            onkeydown={(e) => {
+              if (e.key === "Escape" && query) {
+                e.preventDefault();
+                query = "";
+              }
+            }}
+          />
+          {#if query}
+            <button
+              type="button"
+              class="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              onclick={() => (query = "")}
+              title={t("welcome.recentClear")}
+              aria-label={t("welcome.recentClear")}
+            >
+              <X class="size-3.5" />
+            </button>
+          {/if}
+        </div>
+        <!-- Stable height: sized from the total recents, so typing in the
+             search box never resizes the column or shifts the centered page. -->
+        <div
+          class="overflow-hidden rounded-lg border"
+          style="height: {listHeight}"
+        >
+          {#if filteredRecents.length === 0}
+            <div
+              class="flex h-full items-center justify-center px-4 text-center text-xs text-muted-foreground"
+              in:fade={emptyIn}
+            >
+              {t("welcome.recentNoMatch", { query: query.trim() })}
+            </div>
+          {:else}
+            <ul class="h-full divide-y overflow-y-auto overscroll-contain">
+              {#each filteredRecents as r (r.path)}
+                <li
+                  class="h-[54px]"
+                  in:fly={itemIn}
                 >
-                  <X class="size-3.5" />
-                </button>
-              </div>
-            </li>
-          {/each}
-        </ul>
+                  <div
+                    class="group flex h-full cursor-pointer items-center gap-2.5 px-3 hover:bg-accent/50"
+                    role="button"
+                    tabindex="0"
+                    onclick={() => repos.openPath(r.path)}
+                    onkeydown={(e) => {
+                      if (e.key === "Enter") void repos.openPath(r.path);
+                    }}
+                  >
+                    <Folder class="size-4 shrink-0 text-muted-foreground" />
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5">
+                        <span class="truncate text-sm">{r.name}</span>
+                        {#if repos.groupName(repos.groupOf(r.path))}
+                          <span
+                            class="shrink-0 rounded border px-1 py-px text-[10px] leading-none text-muted-foreground"
+                            title={repos.groupName(repos.groupOf(r.path)) ?? ""}
+                          >
+                            {repos.groupName(repos.groupOf(r.path))}
+                          </span>
+                        {/if}
+                      </div>
+                      <div class="truncate text-[11px] text-muted-foreground">{r.path}</div>
+                    </div>
+                    <button
+                      type="button"
+                      class="rounded p-1 text-muted-foreground/50 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        void repos.forgetRecent(r.path);
+                      }}
+                      title={t("tabs.close")}
+                    >
+                      <X class="size-3.5" />
+                    </button>
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
       {/if}
     </div>
 
