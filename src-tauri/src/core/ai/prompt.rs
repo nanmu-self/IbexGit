@@ -18,8 +18,10 @@ fn language_name(lang: &str) -> &'static str {
 
 pub fn commit_message_system(conventional: bool, language: &str) -> String {
     let style = if conventional {
-        "Use Conventional Commits style: `type(optional scope): summary`. \
-         Choose type from feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert."
+        "Follow Conventional Commits strictly: the FIRST line MUST begin with a type prefix \
+         followed by a colon and a space, e.g. `feat: add login` or `fix(api): handle timeout`. \
+         Choose the type from feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert. \
+         Never omit the type prefix — even for small or documentation changes."
     } else {
         "Write a plain descriptive summary (no type prefix)."
     };
@@ -121,6 +123,7 @@ mod tests {
     fn commit_system_switches_style_and_language() {
         let conv = commit_message_system(true, "zh-CN");
         assert!(conv.contains("Conventional Commits"));
+        assert!(conv.contains("Never omit the type prefix"));
         assert!(conv.contains("Simplified Chinese"));
         let plain = commit_message_system(false, "en");
         assert!(plain.contains("no type prefix"));
