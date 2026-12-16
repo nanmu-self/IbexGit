@@ -11,8 +11,11 @@
   import X from "@lucide/svelte/icons/x";
 </script>
 
-<div class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-8 animate-in fade-in slide-in-from-bottom-1 duration-150">
-  <div class="w-full max-w-md space-y-8">
+<!-- Column flex + my-auto on the child: vertically centered while content fits,
+     top-aligned and fully scrollable once it grows (items-center on the scroll
+     container clips the top half unreachably when the recents list is long). -->
+<div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-8 animate-in fade-in slide-in-from-bottom-1 duration-150">
+  <div class="my-auto mx-auto w-full max-w-md space-y-8">
     <div class="welcome-enter space-y-2 text-center">
       <div class="flex  place-items-center justify-center"> <img data-tauri-drag-region src="/logo.svg" alt="" draggable="false" class="size-20" /></div>
 
@@ -54,7 +57,9 @@
           {t("welcome.recentEmpty")}
         </div>
       {:else}
-        <ul class="divide-y overflow-hidden rounded-lg border">
+        <!-- Bounded height: 20 recents would otherwise stretch the welcome page
+             past the window and bury the actions above the fold. -->
+        <ul class="max-h-[min(20rem,42vh)] divide-y overflow-y-auto overscroll-contain rounded-lg border">
           {#each repos.recent as r (r.path)}
             <li>
               <div
