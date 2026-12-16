@@ -237,7 +237,10 @@ class ReposStore {
     }
   }
 
-  async close(id: string, closeOthers = false): Promise<void> {
+  async close(
+    id: string,
+    mode: "self" | "others" | "left" | "right" = "self",
+  ): Promise<void> {
     if (id === REPOS_TAB_ID) {
       this.reposTabOpen = false;
       if (this.activeId === REPOS_TAB_ID) {
@@ -248,9 +251,17 @@ class ReposStore {
       await this.#persistSession();
       return;
     }
-    const targets = closeOthers
-      ? this.tabs.filter((t) => t.id !== id).map((t) => t.id)
-      : [id];
+    let targets: string[];
+    if (mode === "self") {
+      targets = [id];
+    } else if (mode === "others") {
+      targets = this.tabs.filter((t) => t.id !== id).map((t) => t.id);
+    } else {
+      const idx = this.tabs.findIndex((t) => t.id === id);
+      if (idx === -1) return;
+      const side = mode === "left" ? this.tabs.slice(0, idx) : this.tabs.slice(idx + 1);
+      targets = side.map((t) => t.id);
+    }
     const closingActive = this.activeId !== null && targets.includes(this.activeId);
     if (closingActive && this.active) {
       // Flush the UI state of the repo going away before switching.

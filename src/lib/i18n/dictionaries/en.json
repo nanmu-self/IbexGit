@@ -38,6 +38,8 @@
   "tabs.open": "Open Repository…",
   "tabs.close": "Close Tab",
   "tabs.closeOthers": "Close Other Tabs",
+  "tabs.closeLeft": "Close Tabs to the Left",
+  "tabs.closeRight": "Close Tabs to the Right",
   "tabs.addTab": "Open Repository List",
   "tabs.reposTab": "Repositories",
   "repos.title": "All Repositories",

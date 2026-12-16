@@ -143,8 +143,20 @@ import { copyPrimaryRemoteUrl } from "$lib/clipboard";
           <ContextMenu.Item onSelect={() => void repos.close(tab.id)}>
             {t("tabs.close")}
           </ContextMenu.Item>
-          <ContextMenu.Item onSelect={() => void repos.close(tab.id, true)}>
+          <ContextMenu.Item onSelect={() => void repos.close(tab.id, "others")}>
             {t("tabs.closeOthers")}
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            disabled={i === 0}
+            onSelect={() => void repos.close(tab.id, "left")}
+          >
+            {t("tabs.closeLeft")}
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            disabled={i === repos.tabs.length - 1}
+            onSelect={() => void repos.close(tab.id, "right")}
+          >
+            {t("tabs.closeRight")}
           </ContextMenu.Item>
         </ContextMenu.Content>
       </ContextMenu.Root>

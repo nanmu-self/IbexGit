@@ -38,6 +38,8 @@
   "tabs.open": "打开仓库…",
   "tabs.close": "关闭标签页",
   "tabs.closeOthers": "关闭其他标签页",
+  "tabs.closeLeft": "关闭左侧标签页",
+  "tabs.closeRight": "关闭右侧标签页",
   "tabs.addTab": "打开仓库列表",
   "tabs.reposTab": "仓库",
   "repos.title": "全部仓库",
