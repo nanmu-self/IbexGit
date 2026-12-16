@@ -46,6 +46,15 @@ export async function loadRefsData(id: string | null, reflogRef?: string): Promi
     refsData.reflogRef = reflogRef;
     refsData.reflog = [];
   }
+  // Switching repos: drop the previous repo's refs immediately so they can
+  // never be rendered under the new tab while the reload is in flight.
+  if (refsData.repoId !== id) {
+    refsData.tags = [];
+    refsData.remotes = [];
+    refsData.remoteBranches = [];
+    refsData.stashes = [];
+    refsData.reflog = [];
+  }
   refsData.repoId = id;
   refsData.loading = true;
   try {
@@ -66,6 +75,6 @@ export async function loadRefsData(id: string | null, reflogRef?: string): Promi
   } catch (e) {
     normalizeError(e);
   } finally {
-    refsData.loading = false;
+    if (refsData.repoId === id) refsData.loading = false;
   }
 }

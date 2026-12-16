@@ -22,14 +22,16 @@
 
   // Keep the shared refs data fresh (repo switch + ref-moving events only —
   // see `refsEpoch`; a worktree save must not re-read five git children).
-  let lastRefreshMark: number | null = null;
+  // Include the repo id in the mark: two tabs can share the same epoch value
+  // (both 1 after first activation), which would skip the reload on switch.
+  let lastRefreshMark: string | null = null;
   $effect(() => {
-    const id = repos.activeId;
-    const mark = active?.refsEpoch ?? null;
-    if (id === null) return;
+    const tab = active;
+    if (!tab) return;
+    const mark = `${tab.id}:${tab.refsEpoch}`;
     if (mark !== lastRefreshMark) {
       lastRefreshMark = mark;
-      void loadRefsData(id);
+      void loadRefsData(tab.id);
     }
   });
 

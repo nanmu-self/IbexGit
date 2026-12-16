@@ -221,14 +221,18 @@
   // Reload refs data on repo switch or when an event could have moved a ref.
   // Keyed on `refsEpoch`, not `lastRefreshMs`: the latter ticks on every
   // worktree save, and each reload costs five git children.
-  let lastRefreshMark: number | null = null;
+  // The mark MUST include the repo id: `refsEpoch` starts at 0 for a lazy
+  // restored tab and both tabs land on 1 after their first activation, so an
+  // epoch-only comparison skipped the reload when switching tabs and left the
+  // previous repo's remotes/stashes/reflog on screen under the new tab.
+  let lastRefreshMark: string | null = null;
   $effect(() => {
-    const id = repos.activeId;
-    const mark = repos.active?.refsEpoch ?? null;
-    if (id === null) return;
+    const active = repos.active;
+    if (!active) return;
+    const mark = `${active.id}:${active.refsEpoch}`;
     if (mark !== lastRefreshMark) {
       lastRefreshMark = mark;
-      void loadRefsData(id);
+      void loadRefsData(active.id);
     }
   });
 
