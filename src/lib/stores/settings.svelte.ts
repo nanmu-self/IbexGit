@@ -20,6 +20,8 @@ class SettingsStore {
   sidebarWidth = $state(248);
   /** File-list column width inside the workspace view. */
   fileListWidth = $state(320);
+  /** Commit box height at the bottom of the workspace view (drag handle above it). */
+  commitBoxHeight = $state(190);
   /** Detail panel width inside the history view (P5). */
   historyDetailWidth = $state(420);
   /** Commit-list column width inside the file-history dialog (P9). */
@@ -77,6 +79,8 @@ class SettingsStore {
         (await this.#store.get<number>("sidebarWidth")) ?? 248;
       this.fileListWidth =
         (await this.#store.get<number>("fileListWidth")) ?? 320;
+      this.commitBoxHeight =
+        (await this.#store.get<number>("commitBoxHeight")) ?? 190;
       this.historyDetailWidth =
         (await this.#store.get<number>("historyDetailWidth")) ?? 420;
       this.fileHistoryListWidth =
@@ -162,6 +166,11 @@ class SettingsStore {
   async setFileListWidth(width: number): Promise<void> {
     this.fileListWidth = width;
     await this.#store?.set("fileListWidth", width);
+  }
+
+  async setCommitBoxHeight(height: number): Promise<void> {
+    this.commitBoxHeight = height;
+    await this.#store?.set("commitBoxHeight", height);
   }
 
   async setHistoryDetailWidth(width: number): Promise<void> {

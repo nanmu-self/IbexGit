@@ -16,7 +16,7 @@
   import { Input } from "$lib/components/ui/input";
   import { Button } from "$lib/components/ui/button";
   import { ConfirmDialog } from "$lib/components/ui/confirm-dialog";
-  import { PanelResizer } from "$lib/components/ui/panel-resizer";
+  import { PanelResizer, RowResizer } from "$lib/components/ui/panel-resizer";
   import DiffViewer from "$lib/components/diff/DiffViewer.svelte";
   import ConflictEditor from "$lib/components/merge/ConflictEditor.svelte";
   import OperationBanner from "$lib/components/merge/OperationBanner.svelte";
@@ -232,6 +232,15 @@
   }
 
   let fileListDragging = $state(false);
+  let commitDragging = $state(false);
+  /** Viewport height tracked so the commit panel's drag ceiling follows the window. */
+  let viewportHeight = $state(typeof window === "undefined" ? 800 : window.innerHeight);
+  const commitMaxHeight = $derived(Math.max(180, Math.floor(viewportHeight * 0.6)));
+  $effect(() => {
+    const onResize = () => (viewportHeight = window.innerHeight);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  });
 
   function handleIgnoreWs(v: boolean): void {
     diffIgnoreWs = v;
@@ -653,16 +662,33 @@
     </div>
 
     {#if active?.operation?.kind !== "rebase" && active?.operation?.kind !== "apply"}
-      <CommitBox
-        bind:this={commitBox}
-        {stagedCount}
-        repoReady={active !== null}
-        busy={commitBusy}
-        mode={commitMode}
-        template={templateForActive}
-        oncommit={handleCommit}
-        onamend={loadHeadMessage}
+      <!-- Drag the border above the subject to resize the whole commit panel;
+           the description textarea grows with its content on its own. -->
+      <RowResizer
+        bind:height={settings.commitBoxHeight}
+        bind:dragging={commitDragging}
+        min={120}
+        max={commitMaxHeight}
+        onCommit={(h) => void settings.setCommitBoxHeight(h)}
       />
+      <div
+        class="flex shrink-0 flex-col border-t bg-background {!commitDragging
+          ? 'transition-[min-height] duration-[120ms] ease-out'
+          : ''}"
+        style="min-height: {settings.commitBoxHeight}px"
+      >
+        <CommitBox
+          bind:this={commitBox}
+          repoId={active?.id ?? null}
+          {stagedCount}
+          repoReady={active !== null}
+          busy={commitBusy}
+          mode={commitMode}
+          template={templateForActive}
+          oncommit={handleCommit}
+          onamend={loadHeadMessage}
+        />
+      </div>
     {/if}
   </div>
   </div>
