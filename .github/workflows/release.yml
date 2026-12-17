@@ -65,6 +65,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # Apple 代码签名身份。`-` = ad-hoc 签名（无需付费开发者账号）。
+          # 注意别和上面的 TAURI_SIGNING_PRIVATE_KEY 搞混：那个是应用内 updater
+          # 的 minisign 密钥，与 Apple codesign 毫无关系。
+          # 不设这个变量时 bundler 干脆不签名 → .app 无 _CodeSignature，
+          # Apple Silicon 上「合法签名」是 arm64 代码的执行前提，叠加下载带的
+          # com.apple.quarantine 后 Gatekeeper 直接判「已损坏，无法打开」。
+          # 设为 `-` 后产物有有效 ad-hoc 封签，提示降级为「未验证开发者」，
+          # 右键 → 打开即可运行；彻底免提示需 Developer ID + 公证。
+          APPLE_SIGNING_IDENTITY: ${{ matrix.os == 'macos-latest' && '-' || '' }}
         with:
           projectPath: src-tauri
           tauriScript: pnpm tauri
@@ -84,8 +93,11 @@ jobs:
             | Linux x64 (deb) | `ibexgit-*.deb` | ❌ 不支持 |
 
             > 💡 **macOS 说明**：目前仅提供 Apple Silicon (arm64) 构建，Intel Mac 请继续手动使用。
-            > macOS 版尚未做 Apple 公证（ad-hoc 签名）：首次启动需在访达里**右键 → 打开**，
-            > 且请先把 App 拖入「应用程序」再运行（应用内更新只能替换可写位置的应用）。
+            > macOS 版仅做 ad-hoc 签名、未做 Apple 公证：请先把 App 拖入「应用程序」，
+            > 首次启动在访达里**右键 → 打开**（直接双击会被 Gatekeeper 拦下）。
+            > 若仍提示「已损坏，无法打开」，执行
+            > `xattr -cr /Applications/ibexgit.app` 后重试。
+            > （应用内更新只能替换可写位置的应用，所以别直接从 DMG 里运行。）
 
             ## 自动更新机制
 
@@ -134,6 +146,43 @@ jobs:
             console.log("OK latest.json[" + key + "] = " + latest.platforms[key].url.split("/").pop());
           '
 
+      # 守卫：APPLE_SIGNING_IDENTITY 漏配时上游不会报错，只是悄悄产出未签名 .app，
+      # 而 Apple Silicon 上未签名 arm64 代码 + quarantine = 「已损坏，无法打开」，
+      # 用户侧很难自查。这里对已上传的 updater 产物（与 DMG 同源、同一个 bundle
+      # 目录）做封签校验：主 bundle 要有 _CodeSignature，且 Codesign 全链（含
+      # Contents/MacOS 里的 credential-helper，arm64 下未签名的 nested 二进制
+      # 会被内核直接 SIGKILL）必须通过 codesign --verify --deep --strict。
+      - name: Assert macOS app is signed (ad-hoc)
+        if: matrix.os == 'macos-latest'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}" && rm -rf signed-check && mkdir signed-check && cd signed-check
+          gh release download "${GITHUB_REF_NAME}" -p '*aarch64.app.tar.gz' -D . --clobber -R "${GITHUB_REPOSITORY}"
+          tar xzf ./*aarch64.app.tar.gz
+
+          APP="$(find . -maxdepth 1 -name '*.app' -type d | head -1)"
+          if [ -z "${APP}" ]; then
+            echo '::error::产物里找不到 .app'; exit 1
+          fi
+          echo "检查 ${APP}"
+          ls -l "${APP}/Contents/MacOS"
+
+          if [ ! -f "${APP}/Contents/_CodeSignature/CodeResources" ]; then
+            echo "::error::${APP} 缺少 Contents/_CodeSignature/CodeResources，bundle 未签名。"
+            echo "::error::请检查 release.yml 的 APPLE_SIGNING_IDENTITY 是否设为 '-'。"
+            exit 1
+          fi
+
+          codesign -dv --verbose=4 "${APP}" 2>&1 || true
+          codesign --verify --deep --strict --verbose=2 "${APP}" || {
+            echo "::error::codesign --verify --deep --strict 失败，产物签名链不完整。"
+            echo "::error::常见原因：nested 二进制（如 credential-helper）未签名。"
+            exit 1
+          }
+          echo 'OK 签名校验通过'
+
   # tauri-action 生成的 latest.json 里，各平台 url 是
   # https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>。
   # 该端点走 GitHub REST API，匿名配额仅 60 次/小时；用户与别人共享出口 IP
@@ -146,6 +195,22 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      # Tauri 的 dmg 打包会先造一个临时「可读写」镜像 `rw.<pid>.<name>.dmg`
+      # 再压缩成正式 DMG；转换异常时临时文件会残留在 bundle/dmg 目录里，
+      # 被 tauri-action 当成产物一起上传（实测 41MB vs 正式包 8MB），
+      # 用户很可能下错。这里在上传全部结束后统一清掉。
+      - name: Drop leftover temp DMG assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[].name' -R "${GITHUB_REPOSITORY}" \
+            | grep -E '^rw\.' \
+            | while read -r name; do
+                echo "删除残留临时镜像：${name}"
+                gh release delete-asset "${GITHUB_REF_NAME}" "${name}" --yes -R "${GITHUB_REPOSITORY}"
+              done || true
+
       - name: Rewrite asset URLs in latest.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

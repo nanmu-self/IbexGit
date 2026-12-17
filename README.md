@@ -58,7 +58,7 @@ IbexGit 是一款对齐 Fork / GitButler / SmartGit 核心工作流的开源 Git
 
 > 📦 alpha 构建产物见 [Releases](https://github.com/nanmu-self/IbexGit/releases)：Windows（NSIS）、macOS（Apple Silicon 的 DMG）、Linux（AppImage）均支持应用内更新。
 >
-> **macOS 提示**：目前只提供 Apple Silicon（arm64）构建，Intel Mac 暂不支持应用内更新；版本尚未做 Apple 公证（ad-hoc 签名），首次启动请在访达里**右键 → 打开**；并请先把 App 拖入「应用程序」再运行（应用内更新只能替换可写位置的应用）。
+> **macOS 提示**：目前只提供 Apple Silicon（arm64）构建，Intel Mac 暂不支持应用内更新。产物只做 ad-hoc 签名、**未做 Apple 公证**：请先把 App 拖入「应用程序」（应用内更新只能替换可写位置的应用），首次启动在访达里**右键 → 打开**；若仍提示「已损坏，无法打开」，执行 `xattr -cr /Applications/ibexgit.app` 后重试。
 
 开发按 P0–P12 阶段推进，当前进度：
 
