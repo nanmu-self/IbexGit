@@ -19,6 +19,7 @@
   let aiKeyInput = $state("");
   let aiTesting = $state(false);
   let aiTestResult = $state<string | null>(null);
+  let aiTestError = $state<string | null>(null);
   let aiSavingKey = $state(false);
 
   // 激活（含弹窗重开）时重新拉取配置。
@@ -31,6 +32,7 @@
       aiCfg = await ai.configGet();
       aiKeyInput = "";
       aiTestResult = null;
+      aiTestError = null;
     } catch (err) {
       normalizeError(err);
     }
@@ -73,6 +75,7 @@
     if (!aiCfg) return;
     aiTesting = true;
     aiTestResult = null;
+    aiTestError = null;
     try {
       // 先落密钥再落配置，has_key 随返回值刷新（清除/占位提示同步）。
       if (aiKeyInput.trim()) {
@@ -82,7 +85,9 @@
       aiCfg = await ai.configSet(aiCfg);
       aiTestResult = await ai.testConnection();
     } catch (err) {
-      normalizeError(err);
+      // wrap() 已弹过 toast；这里再取 humanize 后的文案内联在按钮旁，
+      // 失败原因不会只靠右下角 toast 一闪而过。
+      aiTestError = normalizeError(err).message;
       aiTestResult = null;
     } finally {
       aiTesting = false;
@@ -284,13 +289,17 @@
       </div>
     </div>
 
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <Button type="button" variant="outline" size="sm" disabled={aiTesting} onclick={() => void testAiConnection()}>
         {#if aiTesting}<LoaderCircle class="size-3.5 animate-spin" data-icon="inline-start" />{/if}
         {t("ai.settings.test")}
       </Button>
       {#if aiTestResult}
         <span class="truncate font-mono text-[11px] text-success dark:text-success">{aiTestResult}</span>
+      {:else if aiTestError}
+        <span class="min-w-0 flex-1 font-mono text-[11px] break-words text-destructive">
+          {aiTestError}
+        </span>
       {/if}
     </div>
 
