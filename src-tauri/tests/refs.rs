@@ -528,6 +528,73 @@ async fn remote_branches_list_and_checkout() {
     let _ = std::fs::remove_dir_all(&origin_dir);
 }
 
+/// `fetch(repo, None)` 必须抓取**所有**远程（`git fetch --all`）：无参
+/// `git fetch` 只抓当前分支的默认远程（origin），所以「新加了一个远程 →
+/// 点工具栏抓取 → 看不到它的分支」。
+#[tokio::test(flavor = "multi_thread")]
+async fn fetch_all_remotes_lists_new_remote_branches() {
+    fn seeded_remote(branch: &str) -> PathBuf {
+        let dir = temp_repo();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["config", "user.email", "o@o"]);
+        git(&dir, &["config", "user.name", "o"]);
+        std::fs::write(dir.join("seed.txt"), "seed\n").unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-qm", "seed"]);
+        git(&dir, &["checkout", "-qb", branch]);
+        std::fs::write(dir.join("extra.txt"), "extra\n").unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-qm", "extra"]);
+        git(&dir, &["checkout", "-q", "main"]);
+        dir
+    }
+
+    let first = seeded_remote("feature-a");
+    let second = seeded_remote("feature-b");
+    let dir = temp_repo();
+    git_init(&dir);
+    let path = dir.display().to_string();
+    let engine = engine();
+
+    engine
+        .add_remote(&path, "origin", &first.display().to_string())
+        .await
+        .unwrap();
+    engine
+        .add_remote(&path, "second", &second.display().to_string())
+        .await
+        .unwrap();
+
+    // 新增远程后默认没有 refs/remotes/second/*。
+    let before = engine.list_remote_branches(&path).await.unwrap();
+    assert!(before.is_empty(), "new remote has no tracking refs yet");
+
+    // 无指定远程 = 抓取全部远程。
+    engine.fetch(&path, None).await.unwrap();
+    let mut names: Vec<String> = engine
+        .list_remote_branches(&path)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|b| b.name)
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        vec![
+            "origin/feature-a".to_string(),
+            "origin/main".to_string(),
+            "second/feature-b".to_string(),
+            "second/main".to_string(),
+        ],
+        "fetch --all must populate every remote's tracking refs"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&first);
+    let _ = std::fs::remove_dir_all(&second);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn merge_ff_only_and_reflog() {
     let dir = temp_repo();
