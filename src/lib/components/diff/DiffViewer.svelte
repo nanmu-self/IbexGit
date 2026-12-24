@@ -343,8 +343,13 @@
 
   function wsMark(s: string): string {
     if (!showWhitespace) return s;
-    return s.replace(/\t/g, '<span class="text-muted-foreground/40">→</span>')
-      .replace(/ /g, '<span class="text-muted-foreground/40">·</span>');
+    // 单遍替换：分两次 replace 会命中刚插入的标记自身的空格，把
+    // `<span class=...>` 拆成 `<span<span ...` 并泄出 class 文本。
+    return s.replace(/[\t ]/g, (ch) =>
+      ch === "\t"
+        ? '<span class="text-muted-foreground/40">→</span>'
+        : '<span class="text-muted-foreground/40">·</span>',
+    );
   }
 
   function fontStyleCss(style: number | undefined): string {
