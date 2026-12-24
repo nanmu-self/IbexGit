@@ -12,12 +12,18 @@ import { appDialogs } from "$lib/stores/appdialogs.svelte";
   import { installFrontendLogging } from "$lib/logging";
   import { t } from "$lib/i18n";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { commands } from "$lib/git/bindings";
   import UpdateDialog from "$lib/components/updater/UpdateDialog.svelte";
   import { updater } from "$lib/updater/useAppUpdater.svelte";
 
   let { children } = $props();
   let dragOver = $state(false);
+
+  // 独立窗口（提交差异等）复用同一套 layout：主题/字体/日志/Toast 都要，
+  // 但更新检查、全局快捷键、仓库事件与拖放打开都属于主窗口职责，
+  // 多窗口重复注册只会制造重复的更新弹窗和错位的快捷键响应。
+  const isMainWindow = getCurrentWindow().label === "main";
 
   // Settings store init (idempotent) — gates session restore in +page.svelte.
   $effect(() => {
@@ -26,11 +32,14 @@ import { appDialogs } from "$lib/stores/appdialogs.svelte";
 
   // 自动更新（docs/auto-update-plan.md）：幂等；生产环境延迟静默检查。
   $effect(() => {
-    updater.init();
+    if (isMainWindow) updater.init();
   });
 
   // Global keyboard dispatcher (keymap single source, PLAN §4.9).
-  $effect(() => initKeyboard());
+  $effect(() => {
+    if (!isMainWindow) return;
+    return initKeyboard();
+  });
 
   // 前端错误捕获 → 文件日志（幂等，见 src/lib/logging.ts）。
   $effect(() => installFrontendLogging());
@@ -105,6 +114,7 @@ import { appDialogs } from "$lib/stores/appdialogs.svelte";
   // Backend events (watcher refresh + single-instance open) and window
   // drag-drop (Tauri intercepts drops; paths arrive via these events).
   $effect(() => {
+    if (!isMainWindow) return;
     const offEvents = repos.initEvents();
     let unlistenDrag: (() => void) | undefined;
     let cancelled = false;
@@ -147,11 +157,13 @@ import { appDialogs } from "$lib/stores/appdialogs.svelte";
 {/if}
 
 <ToastHost />
-<CommandPalette />
-<SettingsDialog />
-<RepoSettingsDialog
-  bind:open={appDialogs.repoSettingsOpen}
-  repoId={appDialogs.repoSettingsRepoId}
-/>
-<OpLogDialog />
-<UpdateDialog />
+{#if isMainWindow}
+  <CommandPalette />
+  <SettingsDialog />
+  <RepoSettingsDialog
+    bind:open={appDialogs.repoSettingsOpen}
+    repoId={appDialogs.repoSettingsRepoId}
+  />
+  <OpLogDialog />
+  <UpdateDialog />
+{/if}

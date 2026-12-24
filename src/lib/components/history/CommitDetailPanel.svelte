@@ -1,6 +1,11 @@
 <script lang="ts">
   // P5 提交详情面板: metadata + changed files (list/tree) + diff reuse
   // (DiffViewer, source=commit, read-only) + "restore this file version".
+  //
+  // 两种排布（variant）：
+  // - panel：嵌在历史视图右侧的竖条，宽度由 settings.historyDetailWidth 控制；
+  // - window：独立窗口（/commit 路由）里的整窗视图，左侧文件树 + 右侧差异
+  //   并排，便于和主窗口里另一次提交对照着看。
   import { fade } from "svelte/transition";
   import { Button } from "$lib/components/ui/button";
   import { ConfirmDialog } from "$lib/components/ui/confirm-dialog";
@@ -20,6 +25,7 @@
   import { showToast } from "$lib/stores/toast";
   import { requestRefAction } from "$lib/stores/refbus";
   import { fileView } from "$lib/stores/fileview.svelte";
+  import { openCommitWindow } from "$lib/windows";
   import List from "@lucide/svelte/icons/list";
   import FolderTree from "@lucide/svelte/icons/folder-tree";
   import Copy from "@lucide/svelte/icons/copy";
@@ -27,15 +33,23 @@
   import TextSelect from "@lucide/svelte/icons/text-select";
   import DiffFileIcon from "@lucide/svelte/icons/file-diff";
   import Tag from "@lucide/svelte/icons/tag";
+  import AppWindow from "@lucide/svelte/icons/app-window";
 
   let {
     hash,
     onClose,
+    repoId = null,
+    variant = "panel",
   }: {
     /** Commit under inspection; null hides the panel. */
     hash: string | null;
     onClose: () => void;
+    /** Window variant: the repo the commit belongs to (no tab context). */
+    repoId?: string | null;
+    variant?: "panel" | "window";
   } = $props();
+
+  const isWindow = $derived(variant === "window");
 
   let detail = $state<CommitDetail | null>(null);
   let loading = $state(false);
@@ -49,11 +63,18 @@
 
   const parent = $derived(detail?.parent ?? null);
 
+  /** Repo under inspection: the active tab (panel) or the window's own id. */
+  function currentRepoId(): string | null {
+    return isWindow ? repoId : repos.activeId;
+  }
+
   // ---- load detail whenever the selection changes ----
   $effect(() => {
-    const id = repos.activeId;
+    const id = currentRepoId();
     const h = hash;
-    const refreshMark = repos.active?.lastRefreshMs;
+    // Panel: refetch after a watcher refresh (new tags/refs may re-parent).
+    // Window: the commit object is immutable, no refresh coupling.
+    const refreshMark = isWindow ? 0 : repos.active?.lastRefreshMs;
     if (!id || !h) {
       detail = null;
       selectedFile = null;
@@ -66,7 +87,7 @@
     git
       .commitDetail(id, h)
       .then((d) => {
-        if (hash === h && repos.activeId === id) detail = d;
+        if (hash === h && currentRepoId() === id) detail = d;
       })
       .catch((e) => normalizeError(e))
       .finally(() => {
@@ -77,7 +98,7 @@
 
   // ---- load the file diff (old_rev = parent or empty tree) ----
   $effect(() => {
-    const id = repos.activeId;
+    const id = currentRepoId();
     const h = hash;
     const file = selectedFile;
     const p = parent;
@@ -187,6 +208,16 @@
     navigator.clipboard?.writeText(detail.commit.hash).catch(() => {});
   }
 
+  // ---- open this commit's diff in a standalone window ----
+  function openWindow(): void {
+    const id = currentRepoId();
+    const root = repos.active?.path;
+    const h = hash;
+    if (!id || !root || !h) return;
+    const subject = (detail?.commit.message ?? "").split("\n")[0] || h.slice(0, 7);
+    openCommitWindow({ id, root, hash: h, subject }).catch((e) => normalizeError(e));
+  }
+
   // ---- restore this file version (snapshot-backed, undoable) ----
   function askRestore(path: string): void {
     restorePath = path;
@@ -226,7 +257,7 @@
   }
 
   async function confirmRestore(): Promise<void> {
-    const id = repos.activeId;
+    const id = currentRepoId();
     const h = hash;
     if (!id || !h || !restorePath) return;
     try {
@@ -252,9 +283,164 @@
   }
 </script>
 
+{#snippet commitHead()}
+  <!-- metadata -->
+  <div class="border-b p-3">
+    <div class="flex items-start justify-between gap-2">
+      <h3 class="min-w-0 flex-1 text-sm leading-snug font-medium break-words">
+        {detail?.commit.message}
+      </h3>
+      <div class="flex shrink-0 items-center gap-0.5">
+        {#if !isWindow}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={t("refs.tagDialog.title")}
+            onclick={() => {
+              if (hash) requestRefAction({ kind: "newTag", target: hash });
+            }}
+          >
+            <Tag class="size-3.5" />
+          </Button>
+        {/if}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={t("history.copyHash")}
+          onclick={copyHash}
+        >
+          <Copy class="size-3.5" />
+        </Button>
+        {#if !isWindow}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={t("history.openInWindow")}
+            onclick={openWindow}
+          >
+            <AppWindow class="size-3.5" />
+          </Button>
+        {/if}
+        <Button variant="ghost" size="icon-sm" title={t("common.close")} onclick={onClose}>
+          ✕
+        </Button>
+      </div>
+    </div>
+    <div
+      class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground"
+    >
+      <span>{detail?.commit.author}</span>
+      <span>{detail ? new Date(detail.commit.date).toLocaleString() : ""}</span>
+      <span class="font-mono">{detail?.commit.short_hash}</span>
+    </div>
+  </div>
+{/snippet}
+
+{#snippet filesToolbar()}
+  <div class="flex items-center gap-2 border-b px-3 py-1.5">
+    <span class="text-xs text-muted-foreground">
+      {t("history.changedFiles", { n: detail?.files.length ?? 0 })}
+    </span>
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      class="ml-auto"
+      title={viewMode === "list" ? t("workspace.treeView") : t("workspace.listView")}
+      onclick={() => (viewMode = viewMode === "list" ? "tree" : "list")}
+    >
+      {#if viewMode === "list"}
+        <FolderTree class="size-3.5" />
+      {:else}
+        <List class="size-3.5" />
+      {/if}
+    </Button>
+  </div>
+{/snippet}
+
+{#snippet fileList()}
+  {#if viewMode === "list"}
+    {#each detail?.files ?? [] as f (f.path)}
+      <div
+        class="group flex cursor-pointer items-center gap-2 px-3 py-1 text-xs {selectedFile ===
+        f.path
+          ? 'bg-selection sel-accent-bar'
+          : 'hover:bg-muted/60'}"
+        onclick={() => (selectedFile = f.path)}
+        role="button"
+        tabindex="0"
+        onkeydown={(e) => e.key === "Enter" && (selectedFile = f.path)}
+        oncontextmenu={(e) => openFileMenu(f.path, e)}
+      >
+        <span
+          class="w-4 shrink-0 text-center font-mono font-semibold {statusColor(f.status)}"
+        >
+          {f.status}
+        </span>
+        <span class="min-w-0 flex-1 truncate font-mono" title={f.path}>
+          {#if f.orig_path}
+            <span class="text-muted-foreground line-through">{f.orig_path}</span>
+            → {f.path}
+          {:else}
+            {f.path}
+          {/if}
+        </span>
+        {#if !isWindow}
+          <button
+            class="hidden shrink-0 rounded p-0.5 hover:bg-accent group-hover:block"
+            title={t("history.restoreFile")}
+            onclick={(e) => {
+              e.stopPropagation();
+              askRestore(f.path);
+            }}
+          >
+            <History class="size-3.5" />
+          </button>
+        {/if}
+      </div>
+    {/each}
+  {:else}
+    <Tree
+      nodes={treeNodes}
+      expanded={treeExpanded}
+      activeId={selectedFile ? `file:${selectedFile}` : null}
+      onToggle={(node, open) => {
+        treeCollapsed = open
+          ? treeCollapsed.filter((id) => id !== node.id)
+          : [...treeCollapsed, node.id];
+      }}
+      onActivate={(node) => {
+        if (node.payload) selectedFile = node.payload;
+      }}
+    />
+  {/if}
+{/snippet}
+
+{#snippet fileDiff()}
+  {#if selectedFile}
+    <DiffViewer
+      model={diffModel}
+      loading={diffLoading}
+      repoId={currentRepoId()}
+      ignoreWhitespace={false}
+      onlineop={() => {}}
+      onexpand={() => {}}
+      onignorewschange={() => {}}
+    />
+  {:else}
+    <div
+      class="flex h-full items-center justify-center p-4 text-center text-sm text-muted-foreground"
+    >
+      <div>
+        <DiffFileIcon class="mx-auto mb-2 size-6 opacity-40" />
+        {t("history.selectFile")}
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
 <aside
-  class="flex min-h-0 flex-col border-l bg-background"
-  style="width: {settings.historyDetailWidth}px"
+  class="flex min-h-0 min-w-0 flex-col bg-background {isWindow ? 'flex-1' : 'shrink-0 border-l'}"
+  style={isWindow ? "width: 100%" : `width: ${settings.historyDetailWidth}px`}
 >
   {#if !hash}
     <div
@@ -269,141 +455,29 @@
       {t("common.loading")}
     </div>
   {:else if detail}
-    <!-- metadata -->
-    <div class="border-b p-3">
-      <div class="flex items-start justify-between gap-2">
-        <h3 class="min-w-0 flex-1 text-sm leading-snug font-medium break-words">
-          {detail.commit.message}
-        </h3>
-        <div class="flex shrink-0 items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title={t("refs.tagDialog.title")}
-            onclick={() => requestRefAction({ kind: "newTag", target: hash })}
-          >
-            <Tag class="size-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title={t("history.copyHash")}
-            onclick={copyHash}
-          >
-            <Copy class="size-3.5" />
-          </Button>
-          <Button variant="ghost" size="icon-sm" title={t("common.close")} onclick={onClose}>
-            ✕
-          </Button>
+    {#if isWindow}
+      <!-- 独立窗口：左文件树 / 右差异并排（窗口宽，竖排会浪费横向空间） -->
+      <div class="flex min-h-0 min-w-0 flex-1">
+        <div class="flex w-[340px] shrink-0 flex-col border-r">
+          {@render commitHead()}
+          {@render filesToolbar()}
+          <div class="min-h-0 flex-1 overflow-y-auto">{@render fileList()}</div>
         </div>
+        <!-- min-w-0：差异内容自身有 min-width（contentW），不加会撑宽 flex 项，
+             整个窗口横向溢出，横向滚动条落到窗口外面。 -->
+        <div class="min-h-0 min-w-0 flex-1">{@render fileDiff()}</div>
       </div>
-      <div
-        class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground"
-      >
-        <span>{detail.commit.author}</span>
-        <span>{new Date(detail.commit.date).toLocaleString()}</span>
-        <span class="font-mono">{detail.commit.short_hash}</span>
+    {:else}
+      {@render commitHead()}
+      {@render filesToolbar()}
+      <div class="max-h-[38%] min-h-[80px] overflow-y-auto border-b">
+        {@render fileList()}
       </div>
-    </div>
-
-    <!-- files -->
-    <div class="flex items-center gap-2 border-b px-3 py-1.5">
-      <span class="text-xs text-muted-foreground">
-        {t("history.changedFiles", { n: detail.files.length })}
-      </span>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        class="ml-auto"
-        title={viewMode === "list" ? t("workspace.treeView") : t("workspace.listView")}
-        onclick={() => (viewMode = viewMode === "list" ? "tree" : "list")}
-      >
-        {#if viewMode === "list"}
-          <FolderTree class="size-3.5" />
-        {:else}
-          <List class="size-3.5" />
-        {/if}
-      </Button>
-    </div>
-
-    <div class="max-h-[38%] min-h-[80px] overflow-y-auto border-b">
-      {#if viewMode === "list"}
-        {#each detail.files as f (f.path)}
-          <div
-            class="group flex cursor-pointer items-center gap-2 px-3 py-1 text-xs {selectedFile === f.path
-              ? 'bg-selection sel-accent-bar'
-              : 'hover:bg-muted/60'}"
-            onclick={() => (selectedFile = f.path)}
-            role="button"
-            tabindex="0"
-            onkeydown={(e) => e.key === "Enter" && (selectedFile = f.path)}
-            oncontextmenu={(e) => openFileMenu(f.path, e)}
-          >
-            <span
-              class="w-4 shrink-0 text-center font-mono font-semibold {statusColor(f.status)}"
-            >
-              {f.status}
-            </span>
-            <span class="min-w-0 flex-1 truncate font-mono" title={f.path}>
-              {#if f.orig_path}
-                <span class="text-muted-foreground line-through">{f.orig_path}</span>
-                → {f.path}
-              {:else}
-                {f.path}
-              {/if}
-            </span>
-            <button
-              class="hidden shrink-0 rounded p-0.5 hover:bg-accent group-hover:block"
-              title={t("history.restoreFile")}
-              onclick={(e) => {
-                e.stopPropagation();
-                askRestore(f.path);
-              }}
-            >
-              <History class="size-3.5" />
-            </button>
-          </div>
-        {/each}
-      {:else}
-        <Tree
-          nodes={treeNodes}
-          expanded={treeExpanded}
-          activeId={selectedFile ? `file:${selectedFile}` : null}
-          onToggle={(node, open) => {
-            treeCollapsed = open
-              ? treeCollapsed.filter((id) => id !== node.id)
-              : [...treeCollapsed, node.id];
-          }}
-          onActivate={(node) => {
-            if (node.payload) selectedFile = node.payload;
-          }}
-        />
-      {/if}
-    </div>
-
-    <!-- diff -->
-    <div class="min-h-0 flex-1">
-      {#if selectedFile}
-        <DiffViewer
-          model={diffModel}
-          loading={diffLoading}
-          repoId={repos.activeId}
-          ignoreWhitespace={false}
-          onlineop={() => {}}
-          onexpand={() => {}}
-          onignorewschange={() => {}}
-        />
-      {:else}
-        <div
-          class="flex h-full items-center justify-center p-4 text-center text-sm text-muted-foreground"
-        >
-          <div>
-            <DiffFileIcon class="mx-auto mb-2 size-6 opacity-40" />
-            {t("history.selectFile")}
-          </div>
-        </div>
-      {/if}
-    </div>
+      <!-- diff -->
+      <div class="min-h-0 flex-1">
+        {@render fileDiff()}
+      </div>
+    {/if}
   {/if}
 </aside>
 
