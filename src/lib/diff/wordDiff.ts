@@ -38,7 +38,15 @@ export function wordDiff(oldText: string, newText: string): [WordSpan[], WordSpa
     }
   }
 
-  function spans(tokens: string[], other: string[]): WordSpan[] {
+  // `dp` is built for (a, b): dp[i][j] = LCS length of a[i..] and b[j..].
+  // The symmetric LCS means the (b, a) walk is just the transpose, so both
+  // sides stay in bounds — indexing dp with the swapped coordinates would
+  // overflow the row array whenever the new line has more tokens.
+  function spans(
+    tokens: string[],
+    other: string[],
+    at: (i: number, j: number) => number,
+  ): WordSpan[] {
     const out: WordSpan[] = [];
     let i = 0;
     let j = 0;
@@ -52,7 +60,7 @@ export function wordDiff(oldText: string, newText: string): [WordSpan[], WordSpa
         push(tokens[i], false);
         i++;
         j++;
-      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      } else if (at(i + 1, j) >= at(i, j + 1)) {
         push(tokens[i], true);
         i++;
       } else {
@@ -63,7 +71,7 @@ export function wordDiff(oldText: string, newText: string): [WordSpan[], WordSpa
     return out;
   }
 
-  const oldSpans = spans(a, b);
-  const newSpans = spans(b, a);
+  const oldSpans = spans(a, b, (i, j) => dp[i][j]);
+  const newSpans = spans(b, a, (i, j) => dp[j][i]);
   return [oldSpans, newSpans];
 }
