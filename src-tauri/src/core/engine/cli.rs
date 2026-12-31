@@ -1724,9 +1724,13 @@ impl engine::GitEngine for CliEngine {
     }
 
     async fn fetch(&self, repo: &str, remote: Option<&str>) -> Result<(), AppError> {
+        // `remote == None` 约定为「抓取所有远程」（工具栏「抓取所有远程」/
+        // 任务描述 `fetch --all`）。无参 `git fetch` 只抓当前分支的默认远程
+        // （通常是 origin），新加的第二个远程永远拉不到分支。
         let mut args = vec!["-C", repo, "fetch"];
-        if let Some(r) = remote {
-            args.push(r);
+        match remote {
+            Some(r) => args.push(r),
+            None => args.push("--all"),
         }
         let res = self
             .run_ssh(repo, args, StdinMode::Null, None, None)

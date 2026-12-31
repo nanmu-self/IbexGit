@@ -526,7 +526,7 @@
   "refs.remote.removeDesc": "The remote and its tracking configuration are removed; local branches stay untouched.",
   "refs.remote.removed": "Remote {name} removed",
   "refs.remote.none": "No remotes configured",
-  "refs.remote.noBranches": "No remote branches — fetch first",
+  "refs.remote.noBranches": "No remote branches (empty repository, or not fetched yet)",
   "refs.remote.expand": "Expand remote branches",
   "refs.remote.collapse": "Collapse remote branches",
   "refs.remote.pruned": "Pruned stale tracking refs of {name}",

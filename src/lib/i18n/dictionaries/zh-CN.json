@@ -526,7 +526,7 @@
   "refs.remote.removeDesc": "将移除该远程及其跟踪配置；本地分支不受影响。",
   "refs.remote.removed": "远程 {name} 已移除",
   "refs.remote.none": "尚未配置远程",
-  "refs.remote.noBranches": "暂无远程分支，先获取一次试试",
+  "refs.remote.noBranches": "该远程没有分支（空仓库，或尚未抓取）",
   "refs.remote.expand": "展开远程分支",
   "refs.remote.collapse": "折叠远程分支",
   "refs.remote.pruned": "已修剪 {name} 的过期跟踪引用",

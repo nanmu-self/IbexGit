@@ -614,6 +614,14 @@
       }
       remoteOpen = false;
       await refreshAll();
+      // 新增远程后自动抓取一次：`git remote add` 只写 .git/config，不产生
+      // refs/remotes/<name>/*，不抓取的话面板里这个远程永远是 0 个分支。
+      // 抓取失败（URL 错 / 无网络 / 凭据取消）走 runFetch 自己的 toast，
+      // 远程已添加不受影响。
+      if (!remoteEditName && repoId !== null) {
+        const id = repoId;
+        void runFetch(id, name).then(() => loadRefsData(id));
+      }
     } catch (e) {
       normalizeError(e);
     } finally {

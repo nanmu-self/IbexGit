@@ -118,9 +118,17 @@ export function normalizeError(raw: unknown): AppError {
   // 幂等守卫：wrap() 已经对一个-backend-错误 normalize 过并弹过 toast，
   // 调用方 catch 后再次 normalize 同一对象时会二次 humanize——规范化形状
   // 很少带 stderr/command，会退化成「git failed: ?」这条重复 toast，且让
-  // 调用方拿不到原始 stderr 做匹配。已带 code+message 的对象直接透传。
+  // 调用方拿不到原始 stderr 做匹配。已规范化的对象直接透传。
+  // 判据必须包含 `detail` 自有键（normalizeError 的产物恒为 {code,message,detail}）：
+  // Rust 侧 Parse / Internal / AiConfig / AiNetwork / AiAuth / AiRateLimit /
+  // AiProvider 的**原始**形状就是 {code,message}（无 detail、无 stderr），只看
+  // code+message 会把首次调用误判成「已规范化」，于是既不 humanize 也不弹
+  // toast——AI 测试连接失败时完全没有报错信息就是这么来的。
   const alreadyNormalized =
-    typeof e.code === "string" && typeof e.message === "string" && !("stderr" in e);
+    typeof e.code === "string" &&
+    typeof e.message === "string" &&
+    "detail" in e &&
+    !("stderr" in e);
   if (alreadyNormalized) {
     return { code: e.code as string, message: e.message as string, detail: str(e.detail) };
   }

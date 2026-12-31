@@ -30,6 +30,7 @@
   import Tag from "@lucide/svelte/icons/tag";
   import Archive from "@lucide/svelte/icons/archive";
   import Copy from "@lucide/svelte/icons/copy";
+  import Download from "@lucide/svelte/icons/download";
   import Plus from "@lucide/svelte/icons/plus";
   import MoreHorizontal from "@lucide/svelte/icons/more-horizontal";
   import Scissors from "@lucide/svelte/icons/scissors";
@@ -503,6 +504,18 @@
             <GitFork class="size-3 shrink-0 text-muted-foreground/50" />
             <span class="min-w-0 flex-1 truncate" title={r.fetch_url}>{r.name}</span>
             <span class="shrink-0 text-[10px] text-muted-foreground">{remoteBranchesList.length}</span>
+            <button
+              type="button"
+              class="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              title={t("refs.menu.fetch")}
+              aria-label="{t("refs.menu.fetch")} {r.name}"
+              onclick={(e) => {
+                e.stopPropagation();
+                void fetchRemote(r.name);
+              }}
+            >
+              <Download class="size-3" />
+            </button>
           </div>
           {#if !isRemoteCollapsed(r.name)}
             {#each remoteBranchesList as rb (rb.info.full_name)}
