@@ -4,7 +4,8 @@
    * 网络代理 / 拉取推送 / 换行）。仓库级未设置时回退到全局配置 —— 输入框
    * 以"继承全局"值为占位符；清空失焦（或选择"继承"）即删除本地键。
    *
-   * 保存交互与设置中心的全局常用配置一致：blur 即时保存、失败回滚重读。
+   * 保存交互：change（失焦或回车且内容有变）即时保存、失败回滚；成功后只静默
+   * 重读配置值，不切整窗 loading、不禁用输入框、不覆盖其他字段草稿，避免闪烁。
    */
   import * as Dialog from "$lib/components/ui/dialog";
   import { Button } from "$lib/components/ui/button";
@@ -92,9 +93,20 @@
 
   let targetId = $state<string | null>(null);
   let loading = $state(false);
-  let saving = $state<string | null>(null);
+  let savingKeys = $state<string[]>([]);
   let values = $state<RepoConfigValue[]>([]);
   let drafts = $state<Record<string, string>>({});
+  let refreshSeq = 0;
+
+  function isSaving(key: string): boolean {
+    return savingKeys.includes(key);
+  }
+
+  function setSaving(key: string, active: boolean): void {
+    savingKeys = active
+      ? [...savingKeys.filter((k) => k !== key), key]
+      : savingKeys.filter((k) => k !== key);
+  }
 
   // ---- SSH 认证（ibexgit.sshkey 三态；仅对 SSH remote 生效）----
   const SSH_KEY = "ibexgit.sshkey";
@@ -157,26 +169,34 @@
     // 打开期间切换标签页不会改变正在编辑的仓库。
     if (open && !lastOpen) {
       targetId = repoId ?? repos.activeId;
-      void load();
+      void loadInitial();
     }
     lastOpen = open;
   });
 
-  async function load(): Promise<void> {
+  function syncSshDraft(): void {
+    // SSH 三态从本地值还原：null（未设）= 继承，"" = 禁用，路径 = 指定。
+    const local = valueOf(SSH_KEY, "local");
+    sshMode = local === null ? "inherit" : local === "" ? "none" : "custom";
+    sshPathDraft = local ? local : "";
+  }
+
+  /** 仅首次打开时显示整窗 loading；保存后的刷新一律走 refreshValues()。 */
+  async function loadInitial(): Promise<void> {
     if (!targetId) return;
     loading = true;
     try {
-      const vals = await app.repoConfigValues(targetId);
+      const [vals, keys, r] = await Promise.all([
+        app.repoConfigValues(targetId),
+        net.sshKeyList(),
+        git.remotes(targetId),
+      ]);
       values = vals;
-      sshKeys = await net.sshKeyList();
-      remotes = await git.remotes(targetId);
-      // SSH 三态从本地值还原：null（未设）= 继承，"" = 禁用，路径 = 指定。
-      const local = valueOf(SSH_KEY, "local");
-      sshMode = local === null ? "inherit" : local === "" ? "none" : "custom";
-      sshPathDraft = local ? local : "";
-      // 保存中的字段不动草稿，避免 reload 覆盖用户正在输入的内容。
+      sshKeys = keys;
+      remotes = r;
+      syncSshDraft();
       for (const f of TEXT_FIELDS) {
-        if (saving !== f.key) drafts[f.key] = valueOf(f.key, "local") ?? "";
+        drafts[f.key] = valueOf(f.key, "local") ?? "";
       }
     } catch (err) {
       normalizeError(err);
@@ -186,46 +206,81 @@
     }
   }
 
-  /** Write local value（null = unset）；成功后重读（继承回退的 effective
-   *  值只有后端能算准）；saving 保护当前字段草稿不被 reload 覆盖。 */
-  async function save(key: string, next: string | null): Promise<void> {
-    if (!targetId || saving === key) return;
-    const prev = valueOf(key, "local");
-    if ((next ?? "") === (prev ?? "")) return; // 未变化（含两侧都未设置）
-    saving = key;
+  /** 保存后静默重读配置值（继承回退的 effective 值只有后端能算准）：
+   *  不动 loading、不重拉 sshKeys/remotes、不碰 drafts，仅按序号丢弃过期响应。 */
+  async function refreshValues(): Promise<void> {
+    if (!targetId) return;
+    const seq = ++refreshSeq;
     try {
-      await app.repoConfigSet(targetId, key, next);
-      showToast("success", t("settings.repo.saved"));
-      await load();
-      drafts[key] = valueOf(key, "local") ?? ""; // trim 后的真实值
+      const vals = await app.repoConfigValues(targetId);
+      if (seq === refreshSeq) values = vals;
     } catch (err) {
       normalizeError(err);
-      await load();
-      drafts[key] = valueOf(key, "local") ?? ""; // 回滚到真实值
-    } finally {
-      saving = null;
     }
   }
 
-  function saveText(key: string): void {
-    void save(key, (drafts[key] ?? "").trim() === "" ? null : (drafts[key] ?? "").trim());
+  /** 下拉字段保存（"" 由调用方转为 null = 删除本地键）。 */
+  async function saveSelect(key: string, next: string | null): Promise<void> {
+    if (!targetId || isSaving(key)) return;
+    const prev = valueOf(key, "local");
+    if ((next ?? "") === (prev ?? "")) return;
+    setSaving(key, true);
+    try {
+      await app.repoConfigSet(targetId, key, next);
+      showToast("success", t("settings.repo.saved"));
+      await refreshValues();
+    } catch (err) {
+      normalizeError(err);
+      await refreshValues();
+    } finally {
+      setSaving(key, false);
+    }
   }
 
-  /** SSH 三态保存。不能用通用 save()：它的 `(next ?? "") === (prev ?? "")`
-   *  会把 null（继承）和 ""（禁用）视为相等，而这两者语义不同。 */
+  async function saveText(key: string): Promise<void> {
+    if (!targetId) return;
+    const raw = drafts[key] ?? "";
+    const trimmed = raw.trim();
+    const next = trimmed === "" ? null : trimmed;
+    const prev = valueOf(key, "local");
+    if ((next ?? "") === (prev ?? "")) {
+      // 仅首尾空白差异时归一化显示，不写盘也不打扰后端。
+      if (raw !== (prev ?? "")) drafts[key] = prev ?? "";
+      return;
+    }
+    setSaving(key, true);
+    try {
+      await app.repoConfigSet(targetId, key, next);
+      showToast("success", t("settings.repo.saved"));
+      await refreshValues();
+      // 保存期间用户若继续在该框输入，不覆盖其新草稿。
+      if ((drafts[key] ?? "") === raw) drafts[key] = valueOf(key, "local") ?? "";
+    } catch (err) {
+      normalizeError(err);
+      await refreshValues();
+      if ((drafts[key] ?? "") === raw) drafts[key] = valueOf(key, "local") ?? ""; // 回滚
+    } finally {
+      setSaving(key, false);
+    }
+  }
+
+  /** SSH 三态保存（null = 继承、"" = 禁用，二者语义不同，不能合并判等）。 */
   async function saveSsh(next: string | null): Promise<void> {
-    if (!targetId || saving === SSH_KEY) return;
+    if (!targetId || isSaving(SSH_KEY)) return;
     if (next === valueOf(SSH_KEY, "local")) return;
-    saving = SSH_KEY;
+    const prevPathDraft = sshPathDraft;
+    setSaving(SSH_KEY, true);
     try {
       await app.repoConfigSet(targetId, SSH_KEY, next);
       showToast("success", t("settings.repo.saved"));
-      await load();
+      await refreshValues();
+      if (sshPathDraft === prevPathDraft) syncSshDraft();
     } catch (err) {
       normalizeError(err);
-      await load();
+      await refreshValues();
+      if (sshPathDraft === prevPathDraft) syncSshDraft();
     } finally {
-      saving = null;
+      setSaving(SSH_KEY, false);
     }
   }
 
@@ -272,9 +327,7 @@
                     ? inheritedHint(f.key)
                     : f.placeholder}
                   class="h-8 font-mono text-[12px]"
-                  disabled={saving === f.key}
-                  onchange={() => saveText(f.key)}
-                  onblur={() => saveText(f.key)}
+                  onchange={() => void saveText(f.key)}
                 />
               </label>
             {/each}
@@ -294,9 +347,7 @@
                     ? inheritedHint(f.key)
                     : f.placeholder}
                   class="h-8 font-mono text-[12px]"
-                  disabled={saving === f.key}
-                  onchange={() => saveText(f.key)}
-                  onblur={() => saveText(f.key)}
+                  onchange={() => void saveText(f.key)}
                 />
               </label>
             {/each}
@@ -341,11 +392,11 @@
                 </span>
                 <select
                   class="h-8 w-64 shrink-0 rounded-md border bg-background px-2 text-[12px]"
-                  disabled={saving === f.key}
+                  disabled={isSaving(f.key)}
                   value={valueOf(f.key, "local") ?? ""}
                   onchange={(e) => {
                     const v = e.currentTarget.value;
-                    void save(f.key, v === "" ? null : v);
+                    void saveSelect(f.key, v === "" ? null : v);
                   }}
                 >
                   <option value="">
@@ -370,7 +421,7 @@
             {#each ["inherit", "none", "custom"] as m (m)}
               <button
                 type="button"
-                disabled={saving === SSH_KEY}
+                disabled={isSaving(SSH_KEY)}
                 class="rounded-md border px-2 py-1.5 text-[12px] transition-colors {sshMode === m
                   ? 'border-primary bg-primary/10 text-foreground'
                   : 'text-muted-foreground hover:bg-accent/50'}"
@@ -383,7 +434,7 @@
           {#if sshMode === "custom"}
             <select
               class="h-8 w-full rounded-md border bg-background px-2 text-[12px]"
-              disabled={saving === SSH_KEY}
+              disabled={isSaving(SSH_KEY)}
               value={sshSelectOptions.some((o) => o.value === sshPathDraft) ? sshPathDraft : ""}
               onchange={(e) => {
                 sshPathDraft = e.currentTarget.value;
@@ -399,9 +450,9 @@
               bind:value={sshPathDraft}
               placeholder={t("settings.repo.ssh.customPath")}
               class="h-8 font-mono text-[12px]"
-              disabled={saving === SSH_KEY}
-              onchange={() => void saveSsh(sshPathDraft.trim())}
-              onblur={() => void saveSsh(sshPathDraft.trim())}
+              onchange={() => {
+                if (sshPathDraft.trim()) void saveSsh(sshPathDraft.trim());
+              }}
             />
           {:else if sshMode === "inherit"}
             <p class="text-[11px] text-muted-foreground">

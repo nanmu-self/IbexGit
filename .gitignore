@@ -15,6 +15,7 @@ vite.config.ts.timestamp-*
 # 不下沉，!例外 永远不生效（git 不重新包含被忽略目录里的路径）。
 scripts/*
 !scripts/path.test.ts
+!scripts/diff.test.ts
 docs/*
 !docs/adr/
 
